@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Xml.Linq;
 using Kvant.Editor;
 
 internal static class SmokeCheck
@@ -78,6 +80,56 @@ internal static class SmokeCheck
         session.Undo("Undo restore");
         RequireOrder(session, 12, 4, 3, 8, 2);
         Require(session.ChangedCount == 3, "Undo restore did not reinstate edits.");
+
+        CheckPersistence(records);
         Console.WriteLine("Editor core checks passed.");
+    }
+
+    private static void CheckPersistence(Measurement[] records)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "kvant-demo-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "check.kvantdemo");
+        try
+        {
+            var file = DemoTableFile.Create(path, records);
+            var outdated = DemoTableFile.Open(path);
+            string name = "Учебная проба\r\n  ";
+            file.Session.Edit(new[] { 3 }, "Name", name, "Change name");
+            file.Save();
+            file.Save();
+            var reopened = DemoTableFile.Open(path);
+            var row = reopened.Session.View().First();
+            Require(row.Name == name && row.Timestamp == Evening &&
+                BitConverter.DoubleToInt64Bits((double)row.Get("Conc")) ==
+                BitConverter.DoubleToInt64Bits(Original), "Save changed field values.");
+            Require(File.Exists(path + ".bak"), "Previous file was not backed up.");
+            outdated.Session.Delete(new[] { 4 }, "Stale edit");
+            try
+            {
+                outdated.Save();
+                throw new InvalidOperationException("Accepted a stale save.");
+            }
+            catch (IOException)
+            {
+                Require(DemoTableFile.Open(path).Session.View().Count == records.Length,
+                    "Stale save changed the file.");
+            }
+
+            var restored = DemoTableFile.RestorePrevious(path, "Restore example");
+            Require(restored.Session.View().First().Name == records.Last().Name, "Backup restore failed.");
+            var audit = XDocument.Load(path).Root.Element("audit").Elements("entry").ToList();
+            Require(audit.Count == 2 && (string)audit[0].Element("reason") == "Change name" &&
+                (string)audit[1].Element("reason") == "Restore example",
+                "Restore lost history or save duplicated it.");
+            Require(DemoTableFile.RestorePrevious(path, "Return to edited version")
+                .Session.View().First().Name == name, "Replaced version was not backed up.");
+        }
+        finally
+        {
+            // The test owns this unique directory. It only creates files directly inside it.
+            foreach (string file in Directory.GetFiles(directory)) File.Delete(file);
+            Directory.Delete(directory);
+        }
     }
 }

@@ -1,0 +1,202 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace Kvant.Editor
+{
+    // XML for the simulator only. Rows and their audit are published together.
+    public sealed class DemoTableFile
+    {
+        private readonly string path;
+        private byte[] revision;
+        private XElement previousAudit;
+        private int savedAuditCount;
+
+        private DemoTableFile(string path, byte[] revision, XDocument snapshot)
+        {
+            this.path = path;
+            this.revision = revision;
+            previousAudit = new XElement(snapshot.Root.Element("audit"));
+            Session = new EditorSession(ReadRows(snapshot));
+        }
+
+        public EditorSession Session { get; private set; }
+
+        public static DemoTableFile Create(string path, IEnumerable<Measurement> rows)
+        {
+            path = FullPath(path);
+            var session = new EditorSession(rows);
+            using (Lock(path))
+            {
+                if (File.Exists(path) || File.Exists(path + ".bak"))
+                    throw new IOException("A demo table or its backup already exists.");
+                var snapshot = BuildSnapshot(session.View(), new XElement("audit"));
+                return new DemoTableFile(path, Publish(path, snapshot, false), snapshot);
+            }
+        }
+
+        public static DemoTableFile Open(string path)
+        {
+            path = FullPath(path);
+            byte[] data = File.ReadAllBytes(path);
+            return new DemoTableFile(path, data, Parse(data));
+        }
+
+        public void Save()
+        {
+            using (Lock(path))
+            {
+                if (!File.ReadAllBytes(path).SequenceEqual(revision))
+                    throw new IOException("The demo table changed since it was opened.");
+
+                var additions = Session.Audit.Skip(savedAuditCount).ToList();
+                if (additions.Count == 0) return;
+
+                var audit = new XElement(previousAudit);
+                audit.Add(additions.Select(WriteAudit));
+                revision = Publish(path, BuildSnapshot(Session.View(), audit), true);
+                previousAudit = audit;
+                savedAuditCount += additions.Count;
+            }
+        }
+
+        public static DemoTableFile RestorePrevious(string path, string reason)
+        {
+            if (String.IsNullOrWhiteSpace(reason))
+                throw new ArgumentException("A restore reason is required.", "reason");
+            path = FullPath(path);
+            using (Lock(path))
+            {
+                var current = Parse(File.ReadAllBytes(path));
+                var backup = Parse(File.ReadAllBytes(path + ".bak"));
+                var before = ReadRows(current).ToDictionary(row => row.Id);
+                var after = ReadRows(backup).ToDictionary(row => row.Id);
+                var changes = new List<RowChange>();
+                foreach (int id in before.Keys.Union(after.Keys).OrderBy(id => id))
+                {
+                    Measurement oldRow, newRow;
+                    before.TryGetValue(id, out oldRow);
+                    after.TryGetValue(id, out newRow);
+                    if (oldRow == null || !oldRow.HasSameValues(newRow))
+                        changes.Add(new RowChange(oldRow, newRow));
+                }
+                var audit = new XElement(current.Root.Element("audit"));
+                audit.Add(WriteAudit(new AuditEntry(reason.Trim(), changes)));
+                var restored = BuildSnapshot(after.Values.OrderBy(row => row.Id), audit);
+                return new DemoTableFile(path, Publish(path, restored, true), restored);
+            }
+        }
+
+        private static string FullPath(string path)
+        {
+            if (!String.Equals(Path.GetExtension(path), ".kvantdemo", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Demo tables require the .kvantdemo extension.", "path");
+            return Path.GetFullPath(path);
+        }
+
+        private static FileStream Lock(string path)
+        {
+            return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+
+        private static byte[] Publish(string path, XDocument snapshot, bool replace)
+        {
+            byte[] data;
+            using (var buffer = new MemoryStream())
+            {
+                using (var writer = XmlWriter.Create(buffer, new XmlWriterSettings
+                {
+                    NewLineHandling = NewLineHandling.Entitize
+                }))
+                    snapshot.Save(writer);
+                data = buffer.ToArray();
+            }
+
+            string staged = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(data, 0, data.Length);
+                    stream.Flush(true);
+                }
+                if (replace) File.Replace(staged, path, path + ".bak");
+                else File.Move(staged, path);
+                return data;
+            }
+            finally
+            {
+                if (File.Exists(staged)) File.Delete(staged);
+            }
+        }
+
+        private static XDocument BuildSnapshot(IEnumerable<Measurement> rows, XElement audit)
+        {
+            return new XDocument(new XElement("kvant-demo", new XAttribute("version", "1"),
+                new XElement("rows", rows.Select(WriteRow)), audit));
+        }
+
+        private static XDocument Parse(byte[] data)
+        {
+            using (var stream = new MemoryStream(data))
+            using (var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit }))
+            {
+                var document = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+                if (document.Root == null || document.Root.Name != "kvant-demo" ||
+                    (string)document.Root.Attribute("version") != "1" ||
+                    document.Root.Elements("rows").Count() != 1 || document.Root.Elements("audit").Count() != 1)
+                    throw new InvalidDataException("Unknown demo table format.");
+                return document;
+            }
+        }
+
+        private static IEnumerable<Measurement> ReadRows(XDocument document)
+        {
+            return document.Root.Element("rows").Elements("row").Select(node =>
+                new Measurement((int)node.Attribute("id"), node.Elements("field").Select(field =>
+                    new KeyValuePair<string, object>((string)field.Attribute("name"), ReadValue(field)))));
+        }
+
+        private static XElement WriteRow(Measurement row)
+        {
+            return new XElement("row", new XAttribute("id", row.Id), row.CopyFields().Select(pair =>
+            {
+                TypeCode type = Convert.GetTypeCode(pair.Value);
+                object value = pair.Value;
+                if (type == TypeCode.Double) value = BitConverter.DoubleToInt64Bits((double)value);
+                if (type == TypeCode.DateTime) value = ((DateTime)value).ToBinary();
+                return new XElement("field", new XAttribute("name", pair.Key), new XAttribute("type", type),
+                    Convert.ToString(value, CultureInfo.InvariantCulture));
+            }));
+        }
+
+        private static object ReadValue(XElement field)
+        {
+            switch ((string)field.Attribute("type"))
+            {
+                case "Empty": return null;
+                case "String": return field.Value;
+                case "DateTime": return DateTime.FromBinary((long)field);
+                case "Double": return BitConverter.Int64BitsToDouble((long)field);
+                case "Int32": return (int)field;
+                case "Int16": return checked((short)(int)field);
+                case "Byte": return checked((byte)(int)field);
+                case "Boolean": return Boolean.Parse(field.Value);
+                default: throw new InvalidDataException("Unknown demo field type.");
+            }
+        }
+
+        private static XElement WriteAudit(AuditEntry entry)
+        {
+            return new XElement("entry", new XAttribute("utc", entry.UtcTime),
+                new XElement("reason", entry.Reason), entry.Changes.Select(change =>
+                    new XElement("change", new XAttribute("id", change.Id),
+                        change.Before == null ? null : new XElement("before", WriteRow(change.Before)),
+                        change.After == null ? null : new XElement("after", WriteRow(change.After)))));
+        }
+    }
+}
