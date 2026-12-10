@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+
+namespace Kvant.Editor
+{
+    public sealed class RowChange
+    {
+        internal RowChange(Measurement before, Measurement after)
+        {
+            Before = before;
+            After = after;
+        }
+
+        // A missing Before means add. A missing After means delete.
+        public Measurement Before { get; private set; }
+        public Measurement After { get; private set; }
+        public int Id { get { return (Before ?? After).Id; } }
+    }
+
+    public sealed class AuditEntry
+    {
+        internal AuditEntry(string reason, IEnumerable<RowChange> changes)
+        {
+            UtcTime = DateTime.UtcNow;
+            Reason = reason;
+            Changes = new ReadOnlyCollection<RowChange>(changes.ToList());
+        }
+
+        public DateTime UtcTime { get; private set; }
+        public string Reason { get; private set; }
+        public ReadOnlyCollection<RowChange> Changes { get; private set; }
+    }
+
+    public sealed class EditorSession
+    {
+        private readonly Dictionary<int, Measurement> original;
+        private readonly Dictionary<int, Measurement> current;
+        private readonly Stack<AuditEntry> undo = new Stack<AuditEntry>();
+        private readonly List<AuditEntry> audit = new List<AuditEntry>();
+
+        public EditorSession(IEnumerable<Measurement> source)
+        {
+            if (source == null) throw new ArgumentNullException("source");
+            original = source.ToDictionary(row => row.Id);
+            current = new Dictionary<int, Measurement>(original);
+        }
+
+        public ReadOnlyCollection<AuditEntry> Audit { get { return audit.AsReadOnly(); } }
+        public bool CanUndo { get { return undo.Count != 0; } }
+        public int ChangedCount { get { return PendingChanges().Count; } }
+
+        public IList<RowChange> PendingChanges()
+        {
+            var changes = new List<RowChange>();
+            foreach (int id in original.Keys.Union(current.Keys).OrderBy(id => id))
+            {
+                Measurement before, after;
+                original.TryGetValue(id, out before);
+                current.TryGetValue(id, out after);
+                if (before == null || !before.HasSameValues(after))
+                    changes.Add(new RowChange(before, after));
+            }
+            return changes.AsReadOnly();
+        }
+
+        // Date bounds are inclusive calendar days. Null timestamps appear last.
+        public IList<Measurement> View(string search = null, string element = null,
+            DateTime? from = null, DateTime? through = null)
+        {
+            if (from.HasValue && through.HasValue && from.Value.Date > through.Value.Date)
+                throw new ArgumentException("Start date is after end date.");
+
+            return current.Values.Where(row =>
+                (String.IsNullOrEmpty(search) ||
+                    Contains(row.Name, search) || Contains(row.Element, search)) &&
+                (String.IsNullOrEmpty(element) ||
+                    String.Equals(row.Element, element, StringComparison.OrdinalIgnoreCase)) &&
+                (!from.HasValue || (row.Timestamp.HasValue && row.Timestamp.Value.Date >= from.Value.Date)) &&
+                (!through.HasValue || (row.Timestamp.HasValue && row.Timestamp.Value.Date <= through.Value.Date)))
+                .OrderByDescending(row => row.Timestamp)
+                .ThenBy(row => row.Id).ToList().AsReadOnly();
+        }
+
+        public void Add(Measurement row, string reason)
+        {
+            if (row == null) throw new ArgumentNullException("row");
+            if (original.ContainsKey(row.Id) || current.ContainsKey(row.Id))
+                throw new ArgumentException("ID is already in use.", "row");
+            Apply(new[] { new RowChange(null, row) }, reason, true);
+        }
+
+        public void Edit(IEnumerable<int> ids, string field, object value, string reason)
+        {
+            if (ids == null) throw new ArgumentNullException("ids");
+            var changes = ids.Distinct().Select(id =>
+            {
+                var before = current[id];
+                return new RowChange(before, before.WithValue(field, value));
+            }).Where(change => !ReferenceEquals(change.Before, change.After)).ToList();
+            Apply(changes, reason, true);
+        }
+
+        public void Delete(IEnumerable<int> ids, string reason)
+        {
+            if (ids == null) throw new ArgumentNullException("ids");
+            var changes = ids.Distinct().Select(id => new RowChange(current[id], null)).ToList();
+            Apply(changes, reason, true);
+        }
+
+        public void Undo(string reason)
+        {
+            if (!CanUndo) return;
+            Apply(Reverse(undo.Peek().Changes), reason, false);
+            undo.Pop();
+        }
+
+        public void RestoreOriginal(string reason)
+        {
+            Apply(Reverse(PendingChanges()), reason, true);
+        }
+
+        private static bool Contains(string value, string search)
+        {
+            return value != null && value.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static IEnumerable<RowChange> Reverse(IEnumerable<RowChange> changes)
+        {
+            return changes.Select(change => new RowChange(change.After, change.Before));
+        }
+
+        private void Apply(IEnumerable<RowChange> changes, string reason, bool remember)
+        {
+            if (String.IsNullOrWhiteSpace(reason))
+                throw new ArgumentException("A reason is required.", "reason");
+            var entry = new AuditEntry(reason.Trim(), changes);
+            if (entry.Changes.Count == 0) return;
+
+            foreach (var change in entry.Changes)
+            {
+                if (change.After == null) current.Remove(change.Id);
+                else current[change.Id] = change.After;
+            }
+            audit.Add(entry);
+            if (remember) undo.Push(entry);
+        }
+    }
+}
