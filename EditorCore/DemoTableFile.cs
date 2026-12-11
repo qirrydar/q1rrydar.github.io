@@ -8,7 +8,7 @@ using System.Xml.Linq;
 
 namespace Kvant.Editor
 {
-    // XML for the simulator only. Rows and their audit are published together.
+    // Local XML storage. Rows and their audit are published together.
     public sealed class DemoTableFile
     {
         private readonly string path;
@@ -25,6 +25,15 @@ namespace Kvant.Editor
         }
 
         public EditorSession Session { get; private set; }
+
+        internal IList<Measurement> KnownRows()
+        {
+            return Session.View()
+                .Concat(previousAudit.Descendants("row").Select(ReadRow))
+                .Concat(Session.Audit.Skip(savedAuditCount).SelectMany(entry => entry.Changes)
+                    .SelectMany(change => new[] { change.Before, change.After }).Where(row => row != null))
+                .ToList();
+        }
 
         public static DemoTableFile Create(string path, IEnumerable<Measurement> rows)
         {
@@ -156,9 +165,13 @@ namespace Kvant.Editor
 
         private static IEnumerable<Measurement> ReadRows(XDocument document)
         {
-            return document.Root.Element("rows").Elements("row").Select(node =>
-                new Measurement((int)node.Attribute("id"), node.Elements("field").Select(field =>
-                    new KeyValuePair<string, object>((string)field.Attribute("name"), ReadValue(field)))));
+            return document.Root.Element("rows").Elements("row").Select(ReadRow);
+        }
+
+        private static Measurement ReadRow(XElement node)
+        {
+            return new Measurement((int)node.Attribute("id"), node.Elements("field").Select(field =>
+                new KeyValuePair<string, object>((string)field.Attribute("name"), ReadValue(field))));
         }
 
         private static XElement WriteRow(Measurement row)

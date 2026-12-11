@@ -91,6 +91,18 @@ namespace Kvant.Editor
             Apply(new[] { new RowChange(null, row) }, reason, true);
         }
 
+        internal void AddRange(IEnumerable<Measurement> rows, string reason)
+        {
+            var ids = new HashSet<int>(original.Keys.Concat(current.Keys));
+            var changes = new List<RowChange>();
+            foreach (var row in rows)
+            {
+                if (!ids.Add(row.Id)) throw new ArgumentException("ID is already in use.", "rows");
+                changes.Add(new RowChange(null, row));
+            }
+            Apply(changes, reason, true);
+        }
+
         public void Edit(IEnumerable<int> ids, string field, object value, string reason)
         {
             if (ids == null) throw new ArgumentNullException("ids");
