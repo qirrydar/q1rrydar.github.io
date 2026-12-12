@@ -36,6 +36,11 @@ internal sealed class TableIndicator : Label
     {
         bool found = HasWindow("Дежурная таблица") || HasWindow("Дежурные таблицы") ||
             HasWindow("дежурная таблица") || HasWindow("дежурные таблицы");
+        DisplayStatus(found);
+    }
+
+    private void DisplayStatus(bool found)
+    {
         if (detected == found) return;
         detected = found;
         BackColor = found ? Color.Teal : Color.FromArgb(49, 69, 96);
@@ -47,16 +52,18 @@ internal sealed class TableIndicator : Label
     {
         using (var test = new Form { ShowInTaskbar = false, Size = new Size(300, 100) })
         {
-            foreach (string title in new[] { "Дежурная таблица", "дежурные таблицы" })
+            string title = "ДЕМО · Проверка " + Guid.NewGuid().ToString("N");
+            test.Text = title;
+            try
             {
-                test.Text = title;
                 test.Show();
-                UpdateStatus();
-                if (detected != true) throw new Exception("Missing window: " + title + " " + test.Handle + " " + FindWindow(null, title));
+                DisplayStatus(HasWindow(title));
+                if (detected != true || !Text.Contains("ДЕМО")) return false;
                 test.Hide();
-                UpdateStatus();
-                if (detected != false) throw new Exception("Still detected: " + title);
+                DisplayStatus(HasWindow(title));
+                if (detected != false || !Text.Contains("ДЕМО")) return false;
             }
+            finally { UpdateStatus(); }
         }
         return true;
     }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -51,7 +52,9 @@ internal static class Program
                             try
                             {
                                 if (checkMirror ? window.CheckMirror() :
-                                    window.CheckVisibleRows() && window.CheckCopySelection() && window.Controls.OfType<TableIndicator>().Single().CheckDetection()) result = 0;
+                                    window.CheckVisibleRows() && window.CheckCopySelection() &&
+                                    window.CheckDemoEdit() && window.Controls.OfType<TableIndicator>().Single().CheckDetection())
+                                    result = 0;
                             }
                             catch (Exception error) { Console.Error.WriteLine(error); }
                             window.Close();
@@ -162,6 +165,7 @@ internal sealed class DemoWindow : Form
             grid.Columns["Name"].MinimumWidth = 105;
             grid.Columns["RSKO"].DisplayIndex = grid.Columns["SKO"].DisplayIndex + 1;
         }
+        else ConfigureDemoGrid();
         foreach (DataGridViewColumn column in grid.Columns) column.SortMode = DataGridViewColumnSortMode.NotSortable;
         grid.CellDoubleClick += delegate(object sender, DataGridViewCellEventArgs e)
         {
@@ -188,6 +192,31 @@ internal sealed class DemoWindow : Form
         Controls.Add(actions);
         if (!mirror) Controls.Add(new TableIndicator());
         RefreshRows();
+    }
+
+    private void ConfigureDemoGrid()
+    {
+        grid.BackgroundColor = Color.White;
+        grid.BorderStyle = BorderStyle.None;
+        grid.GridColor = Color.FromArgb(213, 223, 231);
+        grid.EnableHeadersVisualStyles = false;
+        grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(224, 234, 241);
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(28, 53, 78);
+        grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+        grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(3, 6, 3, 6);
+        grid.DefaultCellStyle.Padding = new Padding(3, 0, 3, 0);
+        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(35, 83, 124);
+        grid.DefaultCellStyle.SelectionForeColor = Color.White;
+        grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(243, 248, 251);
+        grid.RowTemplate.Height = Math.Max(28, grid.Font.Height + 10);
+        int[] widths = { 44, 148, 153, 74, 140, 80, 80, 98, 80 };
+        for (int i = 0; i < widths.Length; i++)
+        {
+            grid.Columns[i].MinimumWidth = widths[i];
+            grid.Columns[i].FillWeight = widths[i];
+        }
+        foreach (string field in new[] { "ID", "Conc", "SKO", "ProbaConc" })
+            grid.Columns[field].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
     }
 
     private void LoadFile()
@@ -316,6 +345,16 @@ internal sealed class DemoWindow : Form
         }
     }
 
+    internal bool CheckDemoEdit()
+    {
+        file.Session.Edit(new[] { 2 }, "Name", "Проверка демо", "Проверка подсветки");
+        Save();
+        var cell = grid.Rows[0].Cells["Name"];
+        return cell.Style.BackColor == Color.PaleGoldenrod &&
+            cell.ToolTipText.Contains("Учебная проба 2") &&
+            DemoTableFile.Open(path).Session.View().First().Name == "Проверка демо";
+    }
+
     public bool CheckCopySelection()
     {
         grid.ClearSelection();
@@ -372,15 +411,27 @@ internal sealed class DemoWindow : Form
             return;
         }
         var rows = file.Session.View(search.Text, element.Text, start, end);
+        var changes = mirror ? null : file.Session.PendingChanges().ToDictionary(change => change.Id);
         foreach (var row in rows)
         {
             var cells = new List<object> { row.Id };
             cells.AddRange(Fields.Select(field => (object)FormatValue(row.Get(field))));
-            grid.Rows.Add(cells.ToArray());
+            int index = grid.Rows.Add(cells.ToArray());
+            RowChange change;
+            if (mirror || !changes.TryGetValue(row.Id, out change)) continue;
+            foreach (string field in Fields)
+            {
+                if (change.Before != null && Equals(change.Before.Get(field), row.Get(field))) continue;
+                var cell = grid.Rows[index].Cells[field];
+                cell.Style.BackColor = Color.PaleGoldenrod;
+                cell.Style.SelectionBackColor = Color.FromArgb(132, 87, 12);
+                cell.ToolTipText = change.Before == null ? "Новая учебная строка" :
+                    "При открытии: " + FormatValue(change.Before.Get(field));
+            }
         }
         status.Text = mirror ? String.Format("Строк: {0} · {1}", rows.Count, IsDirty ? "Есть правки" : "Сохранено") :
             String.Format("Учебные данные · Показано {0} · Изменено с открытия {1} · {2}",
-            rows.Count, file.Session.ChangedCount, IsDirty ? "Есть несохранённые действия" : "Сохранено");
+            rows.Count, changes.Count, IsDirty ? "Есть несохранённые действия" : "Сохранено");
     }
 
     private bool IsDirty { get { return file.Session.Audit.Count != savedCount; } }
