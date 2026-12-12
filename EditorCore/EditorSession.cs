@@ -91,16 +91,11 @@ namespace Kvant.Editor
             Apply(new[] { new RowChange(null, row) }, reason, true);
         }
 
-        internal void AddRange(IEnumerable<Measurement> rows, string reason)
+        internal void Synchronize(IEnumerable<RowChange> changes)
         {
-            var ids = new HashSet<int>(original.Keys.Concat(current.Keys));
-            var changes = new List<RowChange>();
-            foreach (var row in rows)
-            {
-                if (!ids.Add(row.Id)) throw new ArgumentException("ID is already in use.", "rows");
-                changes.Add(new RowChange(null, row));
-            }
-            Apply(changes, reason, true);
+            Apply(changes, "Синхронизация с выгрузкой КВАНТ", false);
+            // Undo snapshots from before the refresh could overwrite newer source data.
+            undo.Clear();
         }
 
         public void Edit(IEnumerable<int> ids, string field, object value, string reason)

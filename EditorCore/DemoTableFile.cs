@@ -22,18 +22,18 @@ namespace Kvant.Editor
             this.revision = revision;
             previousAudit = new XElement(snapshot.Root.Element("audit"));
             Session = new EditorSession(ReadRows(snapshot));
+            var source = snapshot.Root.Element("source");
+            // Older files kept the first imported values in the audit trail.
+            SourceRows = (source == null
+                ? previousAudit.Descendants("row").Select(ReadRow).Concat(Session.View())
+                    .Where(row => row.Get("KvantSourceKey") != null).GroupBy(row => row.Id).Select(g => g.First())
+                : source.Elements("row").Select(ReadRow)).ToDictionary(row => row.Id);
         }
 
         public EditorSession Session { get; private set; }
 
-        internal IList<Measurement> KnownRows()
-        {
-            return Session.View()
-                .Concat(previousAudit.Descendants("row").Select(ReadRow))
-                .Concat(Session.Audit.Skip(savedAuditCount).SelectMany(entry => entry.Changes)
-                    .SelectMany(change => new[] { change.Before, change.After }).Where(row => row != null))
-                .ToList();
-        }
+        internal Dictionary<int, Measurement> SourceRows { get; private set; }
+        internal bool SourceChanged { get; set; }
 
         public static DemoTableFile Create(string path, IEnumerable<Measurement> rows)
         {
@@ -63,11 +63,15 @@ namespace Kvant.Editor
                     throw new IOException("The demo table changed since it was opened.");
 
                 var additions = Session.Audit.Skip(savedAuditCount).ToList();
-                if (additions.Count == 0) return;
+                if (additions.Count == 0 && !SourceChanged) return;
 
                 var audit = new XElement(previousAudit);
                 audit.Add(additions.Select(WriteAudit));
-                revision = Publish(path, BuildSnapshot(Session.View(), audit), true);
+                var snapshot = BuildSnapshot(Session.View(), audit);
+                if (SourceRows.Count > 0)
+                    snapshot.Root.Add(new XElement("source", SourceRows.Values.Select(WriteRow)));
+                revision = Publish(path, snapshot, true);
+                SourceChanged = false;
                 previousAudit = audit;
                 savedAuditCount += additions.Count;
             }
@@ -96,6 +100,8 @@ namespace Kvant.Editor
                 var audit = new XElement(current.Root.Element("audit"));
                 audit.Add(WriteAudit(new AuditEntry(reason.Trim(), changes)));
                 var restored = BuildSnapshot(after.Values.OrderBy(row => row.Id), audit);
+                if (current.Root.Element("source") != null)
+                    restored.Root.Add(new XElement(current.Root.Element("source")));
                 return new DemoTableFile(path, Publish(path, restored, true), restored);
             }
         }

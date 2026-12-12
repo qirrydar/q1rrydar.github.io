@@ -46,6 +46,12 @@ internal static class MirrorSource
 
     internal static IList<Measurement> Parse(string text)
     {
+        string[] ignored;
+        return Parse(text, out ignored);
+    }
+
+    private static IList<Measurement> Parse(string text, out string[] supplied)
+    {
         text = text.TrimStart('\uFEFF', '\r', '\n');
         string headerLine = text.Split(new[] { '\r', '\n' }, 2)[0];
         string delimiter = headerLine.Contains("\t") ? "\t" : headerLine.Contains(";") ? ";" : ",";
@@ -63,6 +69,8 @@ internal static class MirrorSource
             int id = Column(headers, "ID");
             int time = Column(headers, "Время", "Time");
             int rsko = Column(headers, "ОСКО, %", "ОСКО %", "ОСКО", "RSKO");
+            supplied = Fields.Where((field, i) => columns[i] >= 0)
+                .Concat(rsko >= 0 ? new[] { "RSKO" } : new string[0]).ToArray();
             var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
             var ids = new HashSet<int>();
             var result = new List<Measurement>();
@@ -162,14 +170,46 @@ internal static class MirrorSource
 
     internal static int Import(DemoTableFile file, string text)
     {
-        var rows = Parse(text);
-        // History includes deleted rows and survives reopening the local table.
-        var history = file.KnownRows();
-        var seen = new HashSet<string>(history.Select(row => (string)row.Get(SourceKey)), StringComparer.Ordinal);
-        int nextId = history.Select(row => row.Id).DefaultIfEmpty().Max();
-        var added = rows.Where(row => seen.Add((string)row.Get(SourceKey)))
-            .Select(row => new Measurement(checked(++nextId), row.CopyFields())).ToArray();
-        file.Session.AddRange(added, "Импорт из выгрузки КВАНТ");
-        return added.Length;
+        string[] supplied;
+        var rows = Parse(text, out supplied);
+        return Synchronize(file, rows, supplied);
+    }
+
+    internal static int Synchronize(DemoTableFile file, IList<Measurement> rows, string[] supplied)
+    {
+        var sources = file.SourceRows.Values.ToDictionary(row => (string)row.Get(SourceKey));
+        var local = file.Session.View().ToDictionary(row => row.Id);
+        int nextId = file.SourceRows.Keys.Concat(local.Keys).DefaultIfEmpty().Max();
+        var updates = new List<Measurement>();
+        var changes = new List<RowChange>();
+        foreach (var incoming in rows)
+        {
+            Measurement old;
+            if (!sources.TryGetValue((string)incoming.Get(SourceKey), out old))
+            {
+                var added = new Measurement(checked(++nextId), incoming.CopyFields());
+                updates.Add(added);
+                changes.Add(new RowChange(null, added));
+                continue;
+            }
+            Measurement current;
+            local.TryGetValue(old.Id, out current);
+            var merged = current;
+            var latest = old;
+            foreach (string field in supplied)
+            {
+                object value = incoming.Get(field);
+                latest = latest.WithValue(field, value);
+                if (current != null && Equals(current.Get(field), old.Get(field)))
+                    merged = merged.WithValue(field, value);
+            }
+            if (latest != old) updates.Add(latest);
+            if (current != merged) changes.Add(new RowChange(current, merged));
+        }
+        if (updates.Count == 0) return 0;
+        file.Session.Synchronize(changes);
+        foreach (var row in updates) file.SourceRows[row.Id] = row;
+        file.SourceChanged = true;
+        return updates.Count;
     }
 }
