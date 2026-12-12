@@ -51,7 +51,7 @@ internal static class Program
                             try
                             {
                                 if (checkMirror ? window.CheckMirror() :
-                                    window.CheckVisibleRows() && window.CheckCopySelection()) result = 0;
+                                    window.CheckVisibleRows() && window.CheckCopySelection() && window.Controls.OfType<TableIndicator>().Single().CheckDetection()) result = 0;
                             }
                             catch (Exception error) { Console.Error.WriteLine(error); }
                             window.Close();
@@ -115,10 +115,10 @@ internal sealed class DemoWindow : Form
         this.path = path;
         this.file = file;
         this.mirror = mirror;
-        Text = mirror ? "КВАНТ-2А · Таблица для правок" : "КВАНТ-2А · Учебная дежурная таблица";
-        Width = mirror ? 980 : 1080;
+        Text = mirror ? "КВАНТ-2А · Таблица для правок" : "ДЕМО · КВАНТ-2А · Учебная таблица";
+        Width = mirror ? 980 : Math.Min(1080, Screen.PrimaryScreen.WorkingArea.Width);
         Height = 470;
-        MinimumSize = new System.Drawing.Size(mirror ? 620 : 850, 300);
+        MinimumSize = new System.Drawing.Size(620, 300);
         StartPosition = FormStartPosition.CenterScreen;
 
         var actions = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top };
@@ -186,6 +186,7 @@ internal sealed class DemoWindow : Form
         if (mirror) Controls.Add(sourceActions);
         else sourceActions.Dispose();
         Controls.Add(actions);
+        if (!mirror) Controls.Add(new TableIndicator());
         RefreshRows();
     }
 

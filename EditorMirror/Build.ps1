@@ -1,4 +1,4 @@
-﻿param([switch]$Check)
+﻿param([switch]$Check, [switch]$Demo)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -9,7 +9,8 @@ $sources = foreach ($directory in $sourceDirectories) {
         Where-Object Name -ne 'SmokeCheck.cs' | ForEach-Object FullName
 }
 
-$flags = @('/nologo', '/platform:x86', '/define:MIRROR')
+$flags = @('/nologo', '/platform:x86', '/optimize+', '/codepage:65001')
+if (!$Demo) { $flags += '/define:MIRROR' }
 $referencePath = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.0'
 if (Test-Path (Join-Path $referencePath 'mscorlib.dll')) {
     $flags += '/noconfig', '/nostdlib+'
@@ -38,7 +39,7 @@ if ($Check) {
     }
 }
 
-$target = Join-Path $PSScriptRoot 'KvantMirror.exe'
+$target = if ($Demo) { Join-Path $root 'EditorDemo\Kvant2A-Demo.exe' } else { Join-Path $PSScriptRoot 'KvantMirror.exe' }
 & $compiler @flags /target:winexe "/out:$target" @sources
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 Get-Item -LiteralPath $target
