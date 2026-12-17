@@ -1,0 +1,11 @@
+/QuantCheck/
+*.kvantdemo
+*.kvantdemo.*
+*.bak
+*.DB
+*.PX
+*.VAL
+*.xls
+*.xlsx
+*.xlsm
+*.lnk
