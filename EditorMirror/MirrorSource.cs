@@ -1,11 +1,9 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
-using Microsoft.VisualBasic.FileIO;
 using Kvant.Editor;
 
 internal static class MirrorSource
@@ -15,24 +13,28 @@ internal static class MirrorSource
         { "DT", "Name", "Element", "Conc", "Razm", "SKO", "ProbaConc", "ProbaRazm" };
     private static readonly string[][] Headings =
     {
-        new[] { "Дата и время", "Дата", "DT" },
-        new[] { "Название", "Наименование", "Name" },
+        new[] { "Дата и время", "Дата", "DT", "Дата измерения", "Дата/время" },
+        new[] { "Название", "Наименование", "Name", "Название образца", "Наименование образца" },
         new[] { "Элемент", "Element" },
-        new[] { "Содержание в образце", "В образце", "Conc" },
+        new[] { "Содержание в образце", "С в образце", "C в образце", "В образце", "Conc", "Концентрация в образце" },
         new[] { "Размерность образца", "Ед. образца", "Razm" },
         new[] { "СКО", "SKO" },
-        new[] { "Содержание в пробе", "В пробе", "ProbaConc" },
+        new[] { "Содержание в пробе", "С в пробе", "C в пробе", "В пробе", "ProbaConc", "Концентрация в пробе" },
         new[] { "Размерность пробы", "Ед. пробы", "ProbaRazm" }
     };
 
-    internal static string ReadFile(string path)
+    internal static string GuessField(string header)
     {
-        byte[] bytes = File.ReadAllBytes(path);
-        using (var buffer = new MemoryStream(bytes))
-        using (var reader = new StreamReader(buffer, new UTF8Encoding(false, true), true))
+        string clean = String.Join(" ", header.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+        for (int i = 0; i < Headings.Length; i++)
+            if (Headings[i].Contains(clean, StringComparer.OrdinalIgnoreCase)) return Fields[i];
+        switch (clean.ToUpperInvariant())
         {
-            try { return reader.ReadToEnd(); }
-            catch (DecoderFallbackException) { return Encoding.GetEncoding(1251).GetString(bytes); }
+            case "ID": case "ID ИСТОЧНИКА": return "ID";
+            case "ВРЕМЯ": case "TIME": case "ВРЕМЯ ИЗМЕРЕНИЯ": return "Time";
+            case "СКО АБС.": case "АБС. СКО": return "SKO";
+            case "ОТН. СКО": case "ОСКО, %": case "ОСКО %": case "ОСКО": case "ОСКО,%": case "RSKO": return "RSKO";
+            default: return "";
         }
     }
 
@@ -52,17 +54,14 @@ internal static class MirrorSource
 
     private static IList<Measurement> Parse(string text, out string[] supplied)
     {
-        text = text.TrimStart('\uFEFF', '\r', '\n');
-        string headerLine = text.Split(new[] { '\r', '\n' }, 2)[0];
-        string delimiter = headerLine.Contains("\t") ? "\t" : headerLine.Contains(";") ? ";" : ",";
-        using (var parser = new TextFieldParser(new StringReader(text)))
+        var table = ExportTable.FromText(text);
+        return new ExportMap(table, table.GuessHeader()).Parse(table, out supplied);
+    }
+
+    internal static IList<Measurement> ParseData(string[] headers, IEnumerable<ExportLine> data, out string[] supplied)
+    {
         using (var hash = SHA256.Create())
         {
-            parser.SetDelimiters(delimiter);
-            parser.HasFieldsEnclosedInQuotes = true;
-            parser.TrimWhiteSpace = false;
-            string[] headers = parser.ReadFields();
-            if (headers == null) throw new FormatException("В источнике нет заголовков.");
             int[] columns = Headings.Select(aliases => Column(headers, aliases)).ToArray();
             if (columns.Take(4).Any(index => index < 0))
                 throw new FormatException("Нужны заголовки: дата, название, элемент и содержание в образце.");
@@ -74,21 +73,19 @@ internal static class MirrorSource
             var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
             var ids = new HashSet<int>();
             var result = new List<Measurement>();
-            while (!parser.EndOfData)
+            foreach (var row in data)
             {
-                long line = parser.LineNumber;
+                long line = row.Number;
                 try
                 {
-                    string[] cells = parser.ReadFields();
-                    if (cells == null) break;
-                    if (cells.Length != headers.Length) throw new FormatException("Число ячеек отличается от заголовка.");
+                    string[] cells = row.Cells;
                     var values = new Dictionary<string, object>();
                     for (int i = 0; i < Fields.Length; i++)
                     {
                         string cell = columns[i] < 0 ? "" : cells[columns[i]];
                         if (i == 0) values.Add(Fields[i], ParseDate(cell, time < 0 ? "" : cells[time]));
                         else if (i == 3 || i == 5 || i == 6) values.Add(Fields[i], ParseNumber(cell));
-                        else values.Add(Fields[i], cell);
+                        else values.Add(Fields[i], cell ?? "");
                     }
                     values.Add("RSKO", ParseNumber(rsko < 0 ? "" : cells[rsko]));
                     string key;
@@ -119,10 +116,6 @@ internal static class MirrorSource
                     }
                     values.Add(SourceKey, key);
                     result.Add(new Measurement(0, values));
-                }
-                catch (MalformedLineException)
-                {
-                    throw new FormatException("Строка " + line + ": проверьте кавычки.");
                 }
                 catch (FormatException error)
                 {
@@ -179,9 +172,10 @@ internal static class MirrorSource
     {
         var sources = file.SourceRows.Values.ToDictionary(row => (string)row.Get(SourceKey));
         var local = file.Session.View().ToDictionary(row => row.Id);
-        int nextId = file.SourceRows.Keys.Concat(local.Keys).DefaultIfEmpty().Max();
+        int nextId = Math.Max(0, file.SourceRows.Keys.Concat(local.Keys).DefaultIfEmpty().Max());
         var updates = new List<Measurement>();
         var changes = new List<RowChange>();
+        var sourceOnly = new List<RowChange>();
         foreach (var incoming in rows)
         {
             Measurement old;
@@ -203,11 +197,15 @@ internal static class MirrorSource
                 if (current != null && Equals(current.Get(field), old.Get(field)))
                     merged = merged.WithValue(field, value);
             }
-            if (latest != old) updates.Add(latest);
+            if (latest != old)
+            {
+                updates.Add(latest);
+                if (!old.HasSameValues(current)) sourceOnly.Add(new RowChange(old, latest));
+            }
             if (current != merged) changes.Add(new RowChange(current, merged));
         }
         if (updates.Count == 0) return 0;
-        file.Session.Synchronize(changes);
+        file.Session.Synchronize(changes, sourceOnly);
         foreach (var row in updates) file.SourceRows[row.Id] = row;
         file.SourceChanged = true;
         return updates.Count;

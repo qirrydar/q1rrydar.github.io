@@ -28,6 +28,12 @@ namespace Kvant.Editor
             Changes = new ReadOnlyCollection<RowChange>(changes.ToList());
         }
 
+        internal AuditEntry(DateTime utc, string reason, IEnumerable<RowChange> changes)
+            : this(reason, changes)
+        {
+            UtcTime = utc;
+        }
+
         public DateTime UtcTime { get; private set; }
         public string Reason { get; private set; }
         public ReadOnlyCollection<RowChange> Changes { get; private set; }
@@ -91,9 +97,23 @@ namespace Kvant.Editor
             Apply(new[] { new RowChange(null, row) }, reason, true);
         }
 
-        internal void Synchronize(IEnumerable<RowChange> changes)
+        internal void RevertRows(IEnumerable<Measurement> source, string reason)
+        {
+            var changes = new List<RowChange>();
+            foreach (var row in source)
+            {
+                Measurement local;
+                current.TryGetValue(row.Id, out local);
+                if (!row.HasSameValues(local)) changes.Add(new RowChange(local, row));
+            }
+            Apply(changes, reason, true);
+        }
+
+        internal void Synchronize(IEnumerable<RowChange> changes, IList<RowChange> sourceOnly)
         {
             Apply(changes, "Синхронизация с выгрузкой КВАНТ", false);
+            if (sourceOnly.Count > 0)
+                audit.Add(new AuditEntry("Обновление источника при локальных правках", sourceOnly));
             // Undo snapshots from before the refresh could overwrite newer source data.
             undo.Clear();
         }

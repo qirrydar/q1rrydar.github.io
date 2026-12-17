@@ -1,1 +1,46 @@
-@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "OUT=%~dp0PC-%RANDOM%-%RANDOM%.txt"\r\nif exist "%OUT%" goto fail\r\necho KVANT PC report >"%OUT%"\r\nif not exist "%OUT%" goto fail\r\n(\r\nver\r\necho %DATE% %TIME%\r\nchcp\r\nset PROCESSOR_ARCHITE\r\nfor %%K in (ProductName CSDVersion CurrentBuildNumber) do reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion" /v %%K\r\nfor %%K in (ACP OEMCP) do reg query "HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage" /v %%K\r\nfor %%K in (sDecimal sThousand sShortDate sTimeFormat sList) do reg query "HKCU\Control Panel\International" /v %%K\r\nfor %%R in (SOFTWARE SOFTWARE\Wow6432Node) do (\r\nfor %%K in (DLLPATH CONFIGFILE01) do reg query "HKLM\%%R\Borland\Database Engine" /v %%K\r\nfor %%N in (v2.0.50727 v3.5 v4\Client v4\Full) do reg query "HKLM\%%R\Microsoft\NET Framework Setup\NDP\%%N" /v Version\r\nreg query "HKLM\%%R\Microsoft\NET Framework Setup\NDP\v4\Full" /v Release\r\nreg query "HKLM\%%R\Microsoft\Windows\CurrentVersion\App Paths\excel.exe" /ve\r\n)\r\n) >>"%OUT%" 2>&1\r\nif "%~1"=="" goto done\r\nset "DB=%~f1"\r\nif exist "%~f1\Database\FreeMeasures.DB" set "DB=%~f1\Database"\r\nif not exist "%DB%\FreeMeasures.DB" goto missing\r\n(\r\necho Database candidate "%DB%"\r\nfor %%F in ("%DB%\FreeMeasures.*" "%DB%\FreeSamples.*" "%DB%\FreeMeasureBlankSamples.*" "%DB%\Probopodgotovki.*" "%DB%\version.txt" "%DB%\..\kvant4.exe") do if exist "%%~fF" echo "%%~nxF" %%~zF bytes %%~tF\r\nif exist "%DB%\version.txt" type "%DB%\version.txt"\r\necho.\r\necho DB files:\r\ndir /a:-d /b "%DB%\*.DB"\r\n) >>"%OUT%" 2>&1\r\ngoto done\r\n:missing\r\necho FreeMeasures.DB not found in selected folder or Database. >>"%OUT%"\r\necho FreeMeasures.DB not found. System report only.\r\n:done\r\necho Report saved to "%OUT%"\r\necho Check the report before sharing. Missing registry keys are normal.\r\npause\r\nexit /b\r\n:fail\r\necho Cannot write here. Use a writable folder.\r\npause\r\n
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+set "OUT=%~dp0PC-%RANDOM%-%RANDOM%.txt"
+if exist "%OUT%" goto fail
+echo KVANT PC report >"%OUT%"
+if not exist "%OUT%" goto fail
+(
+ver
+echo %DATE% %TIME%
+chcp
+set PROCESSOR_ARCHITE
+for %%K in (ProductName CSDVersion CurrentBuildNumber) do reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion" /v %%K
+for %%K in (ACP OEMCP) do reg query "HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage" /v %%K
+for %%K in (sDecimal sThousand sShortDate sTimeFormat sList) do reg query "HKCU\Control Panel\International" /v %%K
+for %%R in (SOFTWARE SOFTWARE\Wow6432Node) do (
+for %%K in (DLLPATH CONFIGFILE01) do reg query "HKLM\%%R\Borland\Database Engine" /v %%K
+for %%N in (v2.0.50727 v3.5 v4\Client v4\Full) do reg query "HKLM\%%R\Microsoft\NET Framework Setup\NDP\%%N" /v Version
+reg query "HKLM\%%R\Microsoft\NET Framework Setup\NDP\v4\Full" /v Release
+reg query "HKLM\%%R\Microsoft\Windows\CurrentVersion\App Paths\excel.exe" /ve
+)
+) >>"%OUT%" 2>&1
+if "%~1"=="" goto done
+set "DB=%~f1"
+if exist "%~f1\Database\FreeMeasures.DB" set "DB=%~f1\Database"
+if not exist "%DB%\FreeMeasures.DB" goto missing
+(
+echo Database candidate "%DB%"
+for %%F in ("%DB%\FreeMeasures.*" "%DB%\FreeSamples.*" "%DB%\FreeMeasureBlankSamples.*" "%DB%\Probopodgotovki.*" "%DB%\version.txt" "%DB%\..\kvant4.exe") do if exist "%%~fF" echo "%%~nxF" %%~zF bytes %%~tF
+if exist "%DB%\version.txt" type "%DB%\version.txt"
+echo.
+echo DB files:
+dir /a:-d /b "%DB%\*.DB"
+) >>"%OUT%" 2>&1
+goto done
+:missing
+echo FreeMeasures.DB not found in selected folder or Database. >>"%OUT%"
+echo FreeMeasures.DB not found. System report only.
+:done
+echo Report saved to "%OUT%"
+echo Check the report before sharing. Missing registry keys are normal.
+if /i not "%~2"=="--quiet" pause
+exit /b 0
+:fail
+echo Cannot write here. Use a writable folder.
+if /i not "%~2"=="--quiet" pause
+exit /b 1

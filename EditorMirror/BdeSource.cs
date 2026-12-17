@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
@@ -37,11 +37,6 @@ internal sealed class BdeSource : IDisposable
     private readonly string tablePath;
     private readonly byte[] record = new byte[65536];
     private readonly byte[] value = new byte[65536];
-    private static readonly string[] Names = { "ID", "DT", "Element", "Method", "MethodicName", "KalibrName",
-        "Conc", "Razm", "Name", "Peak", "SKO", "BCorrect", "ProbopodID", "ProbaConc", "ProbaRazm",
-        "ProbaSKO", "IsBlank", "UseBlankSamples" };
-    private static readonly byte[] Types = { 22,4,21,8,1,2,1,50,1,50,1,50,6,8,1,10,1,50,3,2,6,8,9,1,4,4,6,8,1,10,6,8,9,1,9,1 };
-
     private static void Check(ushort code)
     {
         if (code == 0) return;
@@ -51,29 +46,12 @@ internal sealed class BdeSource : IDisposable
         throw new IOException("BDE 0x" + code.ToString("X4") + " " + message);
     }
 
-    private void CheckSchema()
-    {
-        using (var stream = new FileStream(tablePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-        using (var reader = new BinaryReader(stream))
-        {
-            byte[] header = reader.ReadBytes(0x78);
-            if (header.Length != 0x78 || (header[0x39] != 12 && header[0x39] != 11) || BitConverter.ToUInt16(header, 0x21) != Names.Length)
-                throw new InvalidDataException("Ожидалась таблица Paradox FreeMeasures.DB с 18 полями.");
-            foreach (byte expected in Types)
-                if (reader.ReadByte() != expected) throw new InvalidDataException("Типы полей FreeMeasures.DB отличаются.");
-            stream.Position = 0x78 + 6 * Names.Length + 4 + (header[0x39] == 12 ? 261 : 79);
-            foreach (string name in Names)
-                if (!String.Equals(Encoding.ASCII.GetString(reader.ReadBytes(name.Length + 1)), name + "\0", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Отличается поле " + name + " в FreeMeasures.DB.");
-        }
-    }
-
     internal BdeSource(string path, string password)
     {
         tablePath = Path.GetFullPath(path);
         if (!String.Equals(Path.GetFileName(tablePath), "FreeMeasures.DB", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Выберите FreeMeasures.DB.");
-        CheckSchema();
+        ParadoxCopy.Inspect(tablePath);
         try
         {
             if (!File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Library)))
@@ -108,7 +86,7 @@ internal sealed class BdeSource : IDisposable
                 return new DateTime(year, month, day).AddMilliseconds(time);
             case 7: case 11: case 14: return BitConverter.ToDouble(value, 0);
             default:
-                int size = Types[number * 2 - 1];
+                int size = ParadoxCopy.Width(number);
                 int end = Array.IndexOf(value, (byte)0, 0, size + 1);
                 return Encoding.Default.GetString(value, 0, end < 0 ? size : end);
         }
@@ -116,7 +94,7 @@ internal sealed class BdeSource : IDisposable
 
     internal List<Measurement> Read()
     {
-        CheckSchema();
+        ParadoxCopy.Inspect(tablePath);
         IntPtr cursor;
         Check(DbiOpenTable(database, "FreeMeasures.DB", "PARADOX", null, null, 0,
             ReadOnlyMode, SharedMode, FieldTranslation, 0, IntPtr.Zero, out cursor));
@@ -134,7 +112,7 @@ internal sealed class BdeSource : IDisposable
                 if (id <= 0 || !ids.Add(id)) throw new InvalidDataException("Проверьте ID в FreeMeasures.DB.");
                 var data = new Dictionary<string, object>();
                 foreach (ushort number in new ushort[] { 2, 3, 7, 8, 9, 11, 14, 15 })
-                    data.Add(Names[number - 1], Field(cursor, number));
+                    data.Add(ParadoxCopy.Names[number - 1], Field(cursor, number));
                 data.Add("RSKO", null);
                 data.Add(MirrorSource.SourceKey, "id:" + id.ToString(CultureInfo.InvariantCulture));
                 rows.Add(new Measurement(id, data));
@@ -151,7 +129,3 @@ internal sealed class BdeSource : IDisposable
         database = IntPtr.Zero;
     }
 }
-
-
-
-

@@ -55,55 +55,107 @@ namespace Kvant.Editor
             return new DemoTableFile(path, data, Parse(data));
         }
 
+        internal IEnumerable<AuditEntry> History()
+        {
+            foreach (var entry in Session.Audit.Skip(savedAuditCount).Reverse()) yield return entry;
+            foreach (var entry in previousAudit.Elements("entry").Reverse())
+            {
+                var changes = entry.Elements("change").Select(change => new RowChange(
+                    change.Element("before") == null ? null : ReadRow(change.Element("before").Element("row")),
+                    change.Element("after") == null ? null : ReadRow(change.Element("after").Element("row"))));
+                yield return new AuditEntry(((DateTime)entry.Attribute("utc")).ToUniversalTime(),
+                    (string)entry.Element("reason"), changes);
+            }
+        }
+
+        internal DemoTableFile LastSaved()
+        {
+            return new DemoTableFile(path, revision, Parse(revision));
+        }
+
+        private void CheckRevision()
+        {
+            if (!File.ReadAllBytes(path).SequenceEqual(revision))
+                throw new IOException("Файл изменился в другом окне. Сохраните локальные правки в отдельную копию.");
+        }
+
+        private XDocument Snapshot()
+        {
+            var audit = new XElement(previousAudit);
+            audit.Add(Session.Audit.Skip(savedAuditCount).Select(WriteAudit));
+            var snapshot = BuildSnapshot(Session.View(), audit);
+            snapshot.Root.Add(new XElement("source", SourceRows.Values.Select(WriteRow)));
+            return snapshot;
+        }
+
+        internal void SaveCopy(string destination)
+        {
+            destination = FullPath(destination);
+            using (Lock(destination))
+            {
+                if (File.Exists(destination) || File.Exists(destination + ".bak"))
+                    throw new IOException("Выберите новое имя копии.");
+                Publish(destination, Snapshot(), false);
+            }
+        }
+
         public void Save()
         {
             using (Lock(path))
             {
-                if (!File.ReadAllBytes(path).SequenceEqual(revision))
-                    throw new IOException("The demo table changed since it was opened.");
-
-                var additions = Session.Audit.Skip(savedAuditCount).ToList();
-                if (additions.Count == 0 && !SourceChanged) return;
-
-                var audit = new XElement(previousAudit);
-                audit.Add(additions.Select(WriteAudit));
-                var snapshot = BuildSnapshot(Session.View(), audit);
-                if (SourceRows.Count > 0)
-                    snapshot.Root.Add(new XElement("source", SourceRows.Values.Select(WriteRow)));
+                CheckRevision();
+                if (Session.Audit.Count == savedAuditCount && !SourceChanged) return;
+                var snapshot = Snapshot();
                 revision = Publish(path, snapshot, true);
                 SourceChanged = false;
-                previousAudit = audit;
-                savedAuditCount += additions.Count;
+                previousAudit = new XElement(snapshot.Root.Element("audit"));
+                savedAuditCount = Session.Audit.Count;
             }
         }
 
         public static DemoTableFile RestorePrevious(string path, string reason)
         {
+            return Open(path).RestoreBackup(reason);
+        }
+
+        internal DemoTableFile RestoreBackup(string reason)
+        {
             if (String.IsNullOrWhiteSpace(reason))
                 throw new ArgumentException("A restore reason is required.", "reason");
-            path = FullPath(path);
             using (Lock(path))
             {
-                var current = Parse(File.ReadAllBytes(path));
-                var backup = Parse(File.ReadAllBytes(path + ".bak"));
+                CheckRevision();
+                var current = Parse(revision);
+                var backupData = File.ReadAllBytes(path + ".bak");
+                var backup = Parse(backupData);
+                var previous = new DemoTableFile(path, backupData, backup);
                 var before = ReadRows(current).ToDictionary(row => row.Id);
                 var after = ReadRows(backup).ToDictionary(row => row.Id);
-                var changes = new List<RowChange>();
-                foreach (int id in before.Keys.Union(after.Keys).OrderBy(id => id))
-                {
-                    Measurement oldRow, newRow;
-                    before.TryGetValue(id, out oldRow);
-                    after.TryGetValue(id, out newRow);
-                    if (oldRow == null || !oldRow.HasSameValues(newRow))
-                        changes.Add(new RowChange(oldRow, newRow));
-                }
+                var changes = Differences(before, after);
                 var audit = new XElement(current.Root.Element("audit"));
-                audit.Add(WriteAudit(new AuditEntry(reason.Trim(), changes)));
+                var sourceChanges = Differences(SourceRows, previous.SourceRows);
+                if (sourceChanges.Count != 0)
+                    audit.Add(WriteAudit(new AuditEntry("Восстановление источника · " + reason.Trim(), sourceChanges)));
+                if (changes.Count != 0 || sourceChanges.Count == 0)
+                    audit.Add(WriteAudit(new AuditEntry(reason.Trim(), changes)));
                 var restored = BuildSnapshot(after.Values.OrderBy(row => row.Id), audit);
-                if (current.Root.Element("source") != null)
-                    restored.Root.Add(new XElement(current.Root.Element("source")));
+                restored.Root.Add(new XElement("source", previous.SourceRows.Values.Select(WriteRow)));
                 return new DemoTableFile(path, Publish(path, restored, true), restored);
             }
+        }
+
+        private static List<RowChange> Differences(Dictionary<int, Measurement> before, Dictionary<int, Measurement> after)
+        {
+            var changes = new List<RowChange>();
+            foreach (int id in before.Keys.Union(after.Keys).OrderBy(id => id))
+            {
+                Measurement oldRow, newRow;
+                before.TryGetValue(id, out oldRow);
+                after.TryGetValue(id, out newRow);
+                if (oldRow == null || !oldRow.HasSameValues(newRow))
+                    changes.Add(new RowChange(oldRow, newRow));
+            }
+            return changes;
         }
 
         private static string FullPath(string path)

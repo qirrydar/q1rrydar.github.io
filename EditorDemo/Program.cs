@@ -7,6 +7,9 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
+[assembly: System.Reflection.AssemblyVersion("0.12.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.12.0.0")]
+
 internal static class Program
 {
     [STAThread]
@@ -21,14 +24,23 @@ internal static class Program
 #else
         bool mirror = checkMirror;
 #endif
+        bool trial = mirror && args.Length == 1 && args[0] == "--trial";
+        bool openCopy = mirror && args.Length == 1 &&
+            String.Equals(Path.GetExtension(args[0]), ".kvantdemo", StringComparison.OrdinalIgnoreCase);
         string path = null;
         try
         {
             if (check || checkMirror)
                 path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".kvantdemo");
+            else if (openCopy)
+            {
+                path = Path.GetFullPath(args[0]);
+                if (!File.Exists(path)) throw new FileNotFoundException("Копия зеркала не найдена.");
+            }
             else if (mirror)
             {
                 string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KvantMirror");
+                if (trial) folder = Path.Combine(folder, "Trial");
                 Directory.CreateDirectory(folder);
                 path = Path.Combine(folder, "Table.kvantdemo");
             }
@@ -40,10 +52,11 @@ internal static class Program
                     Example(2, new DateTime(2026, 12, 10, 14, 15, 0), "Fe", 2.5),
                     Example(3, new DateTime(2026, 12, 10, 9, 10, 0), "Cu", 0.125)
                 });
-            using (var window = new DemoWindow(path, table, mirror))
+            using (var window = new DemoWindow(path, table, mirror, trial ? "ПРОВЕРКА" : openCopy ? Path.GetFileName(path) : ""))
             {
                 if (check || checkMirror)
                 {
+                    window.RunningCheck = true;
                     int result = 1;
                     window.Shown += delegate
                     {
@@ -63,7 +76,7 @@ internal static class Program
                     Application.Run(window);
                     return result;
                 }
-                if (mirror && args.Length == 1) window.SetSource(Path.GetFullPath(args[0]));
+                if (mirror && args.Length == 1 && !openCopy && !trial) window.Shown += delegate { window.OpenExport(Path.GetFullPath(args[0])); };
                 Application.Run(window);
             }
             return 0;
@@ -93,7 +106,7 @@ internal static class Program
     }
 }
 
-internal sealed class DemoWindow : Form
+internal sealed partial class DemoWindow : Form
 {
     private readonly string[] Fields = { "DT", "Name", "Element", "Conc", "Razm", "SKO", "ProbaConc", "ProbaRazm" };
     private readonly string[] Titles = { "Дата и время", "Название", "Элемент", "В образце", "Ед. образца", "СКО", "В пробе", "Ед. пробы" };
@@ -111,39 +124,62 @@ internal sealed class DemoWindow : Form
     private readonly ToolStripButton localButton = new ToolStripButton("Мои правки");
     private readonly ToolStrip actions = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top };
     private readonly Timer sourceTimer = new Timer { Interval = 5000 };
+    private readonly Timer filterTimer = new Timer { Interval = 300 };
+    private DateTime lastFileCheck, lastWrite;
+    private long lastLength = -1;
     private string sourcePath;
     private BdeSource database;
-    private string lastSourceText;
+    private byte[] lastSourceBytes;
+    private ExportMap sourceMap;
     private bool sourcePaused;
     private DemoTableFile file;
     private int savedCount;
 
-    public DemoWindow(string path, DemoTableFile file, bool mirror)
+    internal bool RunningCheck;
+    private readonly string workspace;
+    private byte[] pendingBytes;
+    private readonly ToolStripButton differences = new ToolStripButton("Только отличия") { CheckOnClick = true };
+    private bool oldestFirst;
+
+    public DemoWindow(string path, DemoTableFile file, bool mirror, string workspaceName = "")
     {
+        workspace = workspaceName;
         this.path = path;
         this.file = file;
         this.mirror = mirror;
         Text = mirror ? "КВАНТ-2А · Таблица для правок" : "ДЕМО · КВАНТ-2А · Учебная таблица";
-        Width = mirror ? 980 : Math.Min(1080, Screen.PrimaryScreen.WorkingArea.Width);
-        Height = 470;
+        Width = Math.Min(mirror ? 1120 : 1080, Screen.PrimaryScreen.WorkingArea.Width);
+        Height = Math.Min(mirror ? 620 : 470, Screen.PrimaryScreen.WorkingArea.Height);
         MinimumSize = new System.Drawing.Size(620, 300);
         StartPosition = FormStartPosition.CenterScreen;
 
         AddAction(actions, "Изменить", Edit);
         AddAction(actions, "Копировать строки", CopyRows);
-        if (!mirror) AddAction(actions, "Добавить", Add);
+        if (mirror) AddAction(actions, "Добавить локально", AddLocal);
+        else AddAction(actions, "Добавить", Add);
         AddAction(actions, "Удалить", Delete);
         AddAction(actions, "Отменить", () => Change("Отмена", reason => file.Session.Undo(reason)));
         if (!mirror) AddAction(actions, "Исходные значения", () => Change("Восстановление исходных значений", reason => file.Session.RestoreOriginal(reason)));
         AddAction(actions, "Сохранить", Save);
-        AddAction(actions, "Из резервной копии", Restore);
+        if (mirror)
+        {
+            var copies = new ToolStripDropDownButton("Копии");
+            copies.DropDownItems.Add("Создать пустую таблицу…", null, delegate { Run(NewWorkspace); });
+            copies.DropDownItems.Add("Сохранить отдельную копию…", null, delegate { Run(SaveSeparate); });
+            copies.DropDownItems.Add("Открыть копию в новом окне…", null, delegate { Run(OpenSeparate); });
+            copies.DropDownItems.Add("Восстановить предыдущую версию…", null, delegate { Run(Restore); });
+            actions.Items.Add(copies);
+            AddAction(actions, "Журнал", ShowHistory);
+        }
+        else AddAction(actions, "Из резервной копии", Restore);
         var filters = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6) };
         AddFilter(filters, "Поиск", search);
         AddFilter(filters, "Элемент", element);
         AddFilter(filters, "С даты", from);
         AddFilter(filters, "По дату", through);
-        search.TextChanged += delegate { RefreshRows(); };
-        element.TextChanged += delegate { RefreshRows(); };
+        filterTimer.Tick += delegate { filterTimer.Stop(); RefreshRows(); };
+        search.TextChanged += delegate { filterTimer.Stop(); filterTimer.Start(); };
+        element.TextChanged += delegate { filterTimer.Stop(); filterTimer.Start(); };
         from.ValueChanged += delegate { RefreshRows(); };
         through.ValueChanged += delegate { RefreshRows(); };
 
@@ -165,29 +201,67 @@ internal sealed class DemoWindow : Form
         if (mirror)
         {
             grid.Columns["ID"].Visible = false;
-            grid.Columns["DT"].MinimumWidth = 130;
+            grid.Columns.Add("Origin", "ID источника");
+            grid.Columns.Add("State", "Состояние");
+            grid.Columns["DT"].MinimumWidth = 146;
+            grid.Columns["State"].MinimumWidth = 96;
+            grid.Columns["Origin"].MinimumWidth = 68;
+            grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+            grid.Columns["DT"].FillWeight = 155;
+            grid.Columns["Name"].FillWeight = 145;
+            grid.ColumnHeaderMouseClick += delegate(object sender, DataGridViewCellMouseEventArgs e)
+            {
+                if (e.ColumnIndex != grid.Columns["DT"].Index) return;
+                oldestFirst = !oldestFirst;
+                RefreshRows();
+            };
             grid.Columns["Name"].MinimumWidth = 105;
+            grid.Columns["RSKO"].MinimumWidth = 66;
+            grid.Columns["Conc"].MinimumWidth = grid.Columns["ProbaConc"].MinimumWidth = 85;
+            foreach (string field in new[] { "Conc", "SKO", "RSKO", "ProbaConc" })
+                grid.Columns[field].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+            grid.BackgroundColor = SystemColors.Window;
+            grid.GridColor = Color.FromArgb(213, 223, 231);
+            grid.RowTemplate.Height = Math.Max(24, grid.Font.Height + 9);
+            grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(243, 248, 251);
             grid.Columns["RSKO"].DisplayIndex = grid.Columns["SKO"].DisplayIndex + 1;
         }
         else ConfigureDemoGrid();
         foreach (DataGridViewColumn column in grid.Columns) column.SortMode = DataGridViewColumnSortMode.NotSortable;
+        if (mirror) grid.Columns["DT"].SortMode = DataGridViewColumnSortMode.Programmatic;
         grid.CellDoubleClick += delegate(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && e.ColumnIndex > 0) EditField(e.ColumnIndex - 1);
+            if (e.RowIndex >= 0 && e.ColumnIndex > 0 && e.ColumnIndex <= Fields.Length) Run(() => EditField(e.ColumnIndex - 1));
         };
         var bottom = new StatusStrip { ShowItemToolTips = true };
         bottom.Items.Add(status);
         var sourceActions = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top };
         if (mirror)
         {
+            var fetch = new ToolStripSplitButton("Получить всё из КВАНТ") {
+                ToolTipText = "Включить столбцы измерений, снять фильтры, выделить все образцы и вызвать экспорт Excel"
+            };
+            fetch.ButtonClick += delegate { Run(() => FetchKvant(true)); };
+            fetch.DropDownItems.Add("Только текущая выборка", null, delegate { Run(() => FetchKvant(false)); });
+            sourceActions.Items.Add(fetch);
+            AddAction(sourceActions, "Лист Excel", () =>
+            {
+                if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
+                PreviewExport(ExcelSelection.Active(true), "Активный лист Excel", null, null);
+            });
             AddAction(sourceActions, "Подключить БД", ConnectDatabase);
-            AddAction(sourceActions, "Вставить из буфера", () => ImportText(Clipboard.GetText(), false));
-            AddAction(sourceActions, "Загрузить файл", LoadFile);
-            AddAction(sourceActions, "Следить за файлом", FollowFile);
+            AddAction(sourceActions, "Вставить из буфера", () => OpenExport(null, false));
+            AddAction(sourceActions, "Диапазон Excel", () =>
+            {
+                if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
+                PreviewExport(ExcelSelection.Active(), "Выделение Excel", null, null);
+            });
+            AddAction(sourceActions, "Загрузить файл", () => ChooseSource(false));
+            AddAction(sourceActions, "Следить за файлом", () => ChooseSource(true));
             AddAction(sourceActions, "Остановить", () => SetSource(null));
             bottom.Items.Add(sourceStatus);
             sourceStatus.Text = "Ожидает выгрузку";
-            sourceTimer.Tick += delegate { PollSource(); };
+            sourceTimer.Tick += delegate { PollSourceIfChanged(); };
         }
         Controls.Add(grid);
         Controls.Add(bottom);
@@ -201,6 +275,11 @@ internal sealed class DemoWindow : Form
             modes.Items.AddRange(new ToolStripItem[] { sourceButton, localButton });
             sourceButton.Click += delegate { SetView(true); };
             localButton.Click += delegate { SetView(false); };
+            modes.Items.Add(new ToolStripSeparator());
+            modes.Items.Add(differences);
+            differences.CheckedChanged += delegate { RefreshRows(); };
+            AddAction(modes, "Вернуть из источника", RevertSelection);
+            AddAction(modes, "Сбросить фильтры", ResetFilters);
             Controls.Add(modes);
             SetView(false);
         }
@@ -215,9 +294,10 @@ internal sealed class DemoWindow : Form
         viewingSource = source;
         sourceButton.Checked = source;
         localButton.Checked = !source;
-        Text = source ? "КВАНТ-2А · Исходные значения · Только чтение" : "КВАНТ-2А · Локальные правки";
+        Text = "KvantMirror 0.12" + (workspace.Length == 0 ? "" : " · " + workspace) +
+            (source ? " · Исходные значения · Только чтение" : " · Мои правки");
         foreach (ToolStripItem item in actions.Items)
-            item.Enabled = !source || item.Text == "Копировать строки" || item.Text == "Сохранить";
+            item.Enabled = !source || item.Text == "Копировать строки" || item.Text == "Сохранить" || item.Text == "Журнал" || item.Text == "Копии";
         RefreshRows();
         if (selected.Length == 0) return;
         var matches = grid.Rows.Cast<DataGridViewRow>().Where(row => selected.Contains((int)row.Cells[0].Value)).ToArray();
@@ -262,31 +342,57 @@ internal sealed class DemoWindow : Form
             Filter = "Дежурная таблица|FreeMeasures.DB", RestoreDirectory = true })
         {
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            SetSource(null);
-            Environment.CurrentDirectory = folder;
-            try
-            {
-                try { StartDatabase(dialog.FileName, null); }
-                catch (UnauthorizedAccessException)
-                {
-                    using (var prompt = new Form { Text = "BDE · Доступ к FreeMeasures.DB",
-                        ClientSize = new Size(390, 115), StartPosition = FormStartPosition.CenterParent,
-                        FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
-                    {
-                        var input = new TextBox { Left = 12, Top = 38, Width = 366, UseSystemPasswordChar = true };
-                        var ok = new Button { Left = 165, Top = 75, Width = 110, Text = "Подключить", DialogResult = DialogResult.OK };
-                        var cancel = new Button { Left = 285, Top = 75, Width = 93, Text = "Отмена", DialogResult = DialogResult.Cancel };
-                        prompt.Controls.Add(new Label { Left = 12, Top = 12, AutoSize = true, Text = "Введите пароль таблицы для чтения через BDE" });
-                        prompt.Controls.AddRange(new Control[] { input, ok, cancel });
-                        prompt.AcceptButton = ok;
-                        prompt.CancelButton = cancel;
-                        if (prompt.ShowDialog(this) != DialogResult.OK || input.Text.Length == 0) return;
-                        StartDatabase(dialog.FileName, input.Text);
-                    }
-                }
-            }
-            catch { SetSource(null); throw; }
+            OpenExport(dialog.FileName, true);
         }
+    }
+
+    private string AskPassword()
+    {
+        using (var prompt = new Form { Text = "BDE · Доступ к FreeMeasures.DB",
+            ClientSize = new Size(390, 115), StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
+        {
+            var input = new TextBox { Left = 12, Top = 38, Width = 366, UseSystemPasswordChar = true };
+            var ok = new Button { Left = 165, Top = 75, Width = 110, Text = "Подключить", DialogResult = DialogResult.OK };
+            var cancel = new Button { Left = 285, Top = 75, Width = 93, Text = "Отмена", DialogResult = DialogResult.Cancel };
+            prompt.Controls.Add(new Label { Left = 12, Top = 12, AutoSize = true, Text = "Введите пароль таблицы для чтения через BDE" });
+            prompt.Controls.AddRange(new Control[] { input, ok, cancel });
+            prompt.AcceptButton = ok;
+            prompt.CancelButton = cancel;
+            return prompt.ShowDialog(this) == DialogResult.OK ? input.Text : null;
+        }
+    }
+
+    internal void ImportDatabase(string selected, bool follow, Func<string> requestPassword)
+    {
+        if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
+        string fullPath = Path.GetFullPath(selected);
+        string previous = Environment.CurrentDirectory;
+        SetSource(null);
+        try
+        {
+            Environment.CurrentDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            try { StartDatabase(fullPath, null); }
+            catch (UnauthorizedAccessException)
+            {
+                if (database == null) throw;
+                SetSource(null);
+                string password = requestPassword();
+                if (String.IsNullOrEmpty(password)) return;
+                StartDatabase(fullPath, password);
+            }
+            SetView(true);
+            if (follow) sourceTimer.Start();
+            else
+            {
+                string result = sourceStatus.Text;
+                SetSource(null);
+                sourceStatus.Text = result + " · Разовый импорт";
+                sourceStatus.ToolTipText = fullPath;
+            }
+        }
+        catch { SetSource(null); throw; }
+        finally { Environment.CurrentDirectory = previous; }
     }
 
     private void StartDatabase(string selected, string password)
@@ -294,45 +400,81 @@ internal sealed class DemoWindow : Form
         database = new BdeSource(selected, password);
         sourcePath = selected;
         RefreshDatabase();
-        SetView(true);
-        sourceTimer.Start();
     }
 
     private void RefreshDatabase()
     {
         var records = database.Read();
-        int changed = MirrorSource.Synchronize(file, records, MirrorSource.Fields);
-        if (changed > 0) Save();
+        int changed = CommitImport(records, MirrorSource.Fields);
         sourceStatus.Text = String.Format("BDE · Прочитано {0} · Обновлено {1} · {2:HH:mm:ss}",
             records.Count, changed, DateTime.Now);
         sourceStatus.ToolTipText = sourcePath;
     }
 
-    private void LoadFile()
+    private void ChooseSource(bool follow)
     {
-        string selected = ChooseSource();
-        if (selected != null) ImportText(MirrorSource.ReadFile(selected), false);
+        using (var dialog = new OpenFileDialog { RestoreDirectory = true,
+            Filter = "Таблицы КВАНТ|FreeMeasures.DB;*.xlsx;*.tsv;*.txt;*.csv|База КВАНТ|FreeMeasures.DB|Книги Excel|*.xlsx|Текстовые выгрузки|*.tsv;*.txt;*.csv" })
+            if (dialog.ShowDialog(this) == DialogResult.OK) OpenExport(dialog.FileName, follow);
     }
 
-    private void FollowFile()
+    internal void OpenExport(string path)
     {
-        string selected = ChooseSource();
-        if (selected != null) SetSource(selected);
+        Run(() => OpenExport(path, true));
     }
 
-    private string ChooseSource()
+    private void OpenExport(string selected, bool follow)
     {
-        using (var dialog = new OpenFileDialog { RestoreDirectory = true, Filter = "Текстовые выгрузки|*.tsv;*.txt;*.csv" })
-            return dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
+        if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
+        if (selected != null && String.Equals(Path.GetExtension(selected), ".db", StringComparison.OrdinalIgnoreCase))
+        {
+            ChooseDatabaseReader(selected, follow);
+            return;
+        }
+        byte[] bytes = selected == null ? null : ExportTable.Snapshot(selected);
+        var table = selected == null ? ExportTable.FromText(Clipboard.GetText()) :
+            ExportTable.Open(selected, bytes, null, names => ImportPreview.ChooseSheet(this, names));
+        if (table == null) return;
+        string title = selected == null ? "Буфер обмена" : Path.GetFileName(selected);
+        PreviewExport(table, title, follow ? selected : null, bytes);
+    }
+
+    private void PreviewExport(ExportTable table, string title, string watch, byte[] bytes, uint? databaseCount = null)
+    {
+        using (var preview = new ImportPreview(table, title, watch != null, file))
+        {
+            preview.DatabaseCount = databaseCount;
+            if (preview.ShowDialog(this) != DialogResult.OK) return;
+            if ((databaseCount.HasValue || file.SourceRows.Count != 0) && MessageBox.Show(this, preview.Comparison(file) +
+                "\n\nЗагрузить в текущую таблицу?", "Сверка с источником", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            AcceptExport(preview, title, watch, bytes);
+        }
+    }
+
+    private void AcceptExport(ImportPreview preview, string title, string watch, byte[] bytes)
+    {
+        SetSource(null);
+        ApplyExport(preview.Records, preview.Supplied, title);
+        SetView(true);
+        if (watch == null) return;
+        sourcePath = watch;
+        sourceMap = preview.Map;
+        lastSourceBytes = bytes;
+        sourceTimer.Start();
     }
 
     internal void SetSource(string selected)
     {
         sourceTimer.Stop();
+        lastLength = -1;
+        lastFileCheck = DateTime.MinValue;
         if (database != null) database.Dispose();
         database = null;
         sourcePath = selected;
-        lastSourceText = null;
+        lastSourceBytes = null;
+        pendingBytes = null;
+        sourceMap = null;
         sourcePaused = false;
         if (sourcePath == null) sourceStatus.Text = "Отслеживание остановлено";
         else
@@ -342,16 +484,38 @@ internal sealed class DemoWindow : Form
         }
     }
 
+    private void PollSourceIfChanged()
+    {
+        if (database != null || sourcePath == null) { PollSource(); return; }
+        try
+        {
+            var info = new FileInfo(sourcePath);
+            var now = DateTime.UtcNow;
+            // Recheck the contents periodically even if the filesystem timestamp did not change.
+            if (info.Exists && info.Length == lastLength && info.LastWriteTimeUtc == lastWrite &&
+                now - lastFileCheck < TimeSpan.FromSeconds(60) && pendingBytes == null &&
+                !sourcePaused && !sourceStatus.Text.StartsWith("Ошибка импорта")) return;
+            lastLength = info.Exists ? info.Length : -1;
+            lastWrite = info.LastWriteTimeUtc;
+            lastFileCheck = now;
+        }
+        catch (IOException) { /* PollSource reports the file error. */ }
+        catch (UnauthorizedAccessException) { /* PollSource reports the file error. */ }
+        PollSource();
+    }
+
     private void PollSource()
     {
         if (!Enabled) return;
         if (IsDirty)
         {
+            pendingBytes = null;
             sourcePaused = true;
             sourceStatus.Text = "Импорт продолжится после сохранения правок";
             sourceStatus.ToolTipText = sourceStatus.Text;
             return;
         }
+        byte[] bytesForRetry = null;
         try
         {
             if (database != null)
@@ -359,40 +523,66 @@ internal sealed class DemoWindow : Form
                 RefreshDatabase();
                 return;
             }
-            string text = MirrorSource.ReadFile(sourcePath);
-            if (text == lastSourceText)
+            byte[] bytes = ExportTable.Snapshot(sourcePath);
+            if (lastSourceBytes != null && bytes.SequenceEqual(lastSourceBytes))
             {
-                if (sourcePaused)
+                if (sourcePaused || pendingBytes != null || sourceStatus.Text.StartsWith("Ошибка импорта"))
                 {
                     sourceStatus.Text = "Отслеживается " + Path.GetFileName(sourcePath);
                     sourceStatus.ToolTipText = sourceStatus.Text;
                 }
                 sourcePaused = false;
+                pendingBytes = null;
                 return;
             }
-            ImportText(text, true);
-            lastSourceText = text;
+            // A writer may close and reopen the same file while producing a report.
+            if (sourceMap != null && (pendingBytes == null || !bytes.SequenceEqual(pendingBytes)))
+            {
+                pendingBytes = bytes;
+                sourceStatus.Text = "Выгрузка изменилась. Проверяю завершение записи…";
+                return;
+            }
+            pendingBytes = null;
+            bytesForRetry = bytes;
+            var table = ExportTable.Open(sourcePath, bytes, sourceMap == null ? null : sourceMap.Sheet, null);
+            var map = sourceMap ?? new ExportMap(table, table.GuessHeader());
+            string[] supplied;
+            var rows = map.Parse(table, out supplied);
+            ApplyExport(rows, supplied, Path.GetFileName(sourcePath));
+            sourceMap = map;
+            lastSourceBytes = bytes;
             sourcePaused = false;
         }
         catch (Exception error)
         {
-            sourceStatus.Text = error.Message;
             sourceStatus.ToolTipText = error.Message;
-            lastSourceText = null;
+            pendingBytes = bytesForRetry;
+            sourceStatus.Text = "Ошибка импорта · " + error.Message;
         }
     }
 
-    private void ImportText(string text, bool following)
+    private int CommitImport(IList<Measurement> records, string[] supplied)
     {
-        bool saveAutomatically = !IsDirty;
-        int count = MirrorSource.Import(file, text);
-        if (count != 0)
+        if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
+        int count = MirrorSource.Synchronize(file, records, supplied);
+        if (count == 0) return 0;
+        try { file.Save(); }
+        catch
         {
+            file = file.LastSaved();
+            savedCount = 0;
             RefreshRows();
-            if (saveAutomatically) Save();
+            throw;
         }
-        sourceStatus.Text = (following ? Path.GetFileName(sourcePath) + " · " : "") +
-            (count == 0 ? "Изменений нет" : "Добавлено или обновлено строк: " + count);
+        savedCount = file.Session.Audit.Count;
+        RefreshRows();
+        return count;
+    }
+
+    private void ApplyExport(IList<Measurement> records, string[] supplied, string title)
+    {
+        int count = CommitImport(records, supplied);
+        sourceStatus.Text = title + " · Прочитано " + records.Count + " · Добавлено или обновлено " + count;
         sourceStatus.ToolTipText = sourceStatus.Text;
     }
 
@@ -419,6 +609,7 @@ internal sealed class DemoWindow : Form
             Save();
             File.WriteAllText(source, header + first + later);
             PollSource();
+            PollSource();
             file = DemoTableFile.Open(path);
             savedCount = 0;
             var rows = file.Session.View();
@@ -426,6 +617,7 @@ internal sealed class DemoWindow : Form
                 rows[1].Name != "Локальная правка") return false;
             string refreshed = first.Replace("Проба А", "Проба В").Replace("1,25", "7,125");
             File.WriteAllText(source, header + refreshed + later);
+            PollSource();
             PollSource();
             file = DemoTableFile.Open(path);
             savedCount = 0;
@@ -455,7 +647,15 @@ internal sealed class DemoWindow : Form
                 return false;
             Save();
             try { MirrorSource.Import(file, header + first + later.Replace("3,75", "ошибка")); }
-            catch (FormatException) { return file.Session.View().Count == 2; }
+            catch (FormatException)
+            {
+                if (file.Session.View().Count != 2) return false;
+#if CHECK
+                CheckExcel();
+                CheckWorkflow();
+#endif
+                return true;
+            }
             return false;
         }
         finally
@@ -522,6 +722,7 @@ internal sealed class DemoWindow : Form
 
     private void RefreshRows()
     {
+        filterTimer.Stop();
         grid.Rows.Clear();
         DateTime? start = from.Checked ? (DateTime?)from.Value.Date : null;
         DateTime? end = through.Checked ? (DateTime?)through.Value.Date : null;
@@ -531,13 +732,38 @@ internal sealed class DemoWindow : Form
             return;
         }
         var session = viewingSource ? new EditorSession(file.SourceRows.Values) : file.Session;
-        var rows = session.View(search.Text, element.Text, start, end);
+        IEnumerable<Measurement> rows = session.View(search.Text, element.Text, start, end);
+        Dictionary<int, Measurement> local = null;
+        var changed = new HashSet<int>();
+        if (mirror)
+        {
+            local = file.Session.View().ToDictionary(r => r.Id);
+            foreach (var original in file.SourceRows.Values)
+            {
+                Measurement current;
+                if (!local.TryGetValue(original.Id, out current) || !original.HasSameValues(current))
+                    changed.Add(original.Id);
+            }
+            changed.UnionWith(local.Keys.Where(id => !file.SourceRows.ContainsKey(id)));
+            if (differences.Checked) rows = rows.Where(r => changed.Contains(r.Id));
+            if (oldestFirst) rows = rows.OrderBy(r => r.Timestamp == null).ThenBy(r => r.Timestamp).ThenBy(r => r.Id);
+            grid.Columns["DT"].HeaderCell.SortGlyphDirection = oldestFirst ? SortOrder.Ascending : SortOrder.Descending;
+        }
         var changes = mirror ? null : file.Session.PendingChanges().ToDictionary(change => change.Id);
         foreach (var row in rows)
         {
             var cells = new List<object> { row.Id };
             cells.AddRange(Fields.Select(field => (object)FormatValue(row.Get(field))));
+            if (mirror)
+            {
+                cells.Add(ExternalId(row));
+                cells.Add(!local.ContainsKey(row.Id) ? "Удалено локально" :
+                    !file.SourceRows.ContainsKey(row.Id) ? "Локальная строка" :
+                    changed.Contains(row.Id) ? (viewingSource ? "Есть правки" : "Изменено") : "Источник");
+            }
             int index = grid.Rows.Add(cells.ToArray());
+            if (mirror && changed.Contains(row.Id))
+                grid.Rows[index].Cells["State"].Style.BackColor = Color.PaleGoldenrod;
             if (viewingSource) continue;
             Measurement baseline;
             if (mirror)
@@ -560,10 +786,10 @@ internal sealed class DemoWindow : Form
                     (mirror ? "В источнике: " : "При открытии: ") + FormatValue(baseline.Get(field));
             }
         }
-        status.Text = mirror ? String.Format("{0} · Строк: {1} · {2}", viewingSource ? "Источник" : "Локальная копия",
-            rows.Count, IsDirty ? "Не сохранено" : "Сохранено") :
+        status.Text = mirror ? String.Format("{0} · Строк: {1} · Отличий: {2} · {3}", viewingSource ? "Источник" : "Мои правки",
+            grid.Rows.Count, changed.Count, IsDirty ? "Не сохранено" : "Сохранено") :
             String.Format("Учебные данные · Показано {0} · Изменено с открытия {1} · {2}",
-            rows.Count, changes.Count, IsDirty ? "Есть несохранённые действия" : "Сохранено");
+            grid.Rows.Count, changes.Count, IsDirty ? "Есть несохранённые действия" : "Сохранено");
     }
 
     private bool IsDirty { get { return file.SourceChanged || file.Session.Audit.Count != savedCount; } }
@@ -575,7 +801,9 @@ internal sealed class DemoWindow : Form
 
     private void Edit()
     {
-        if (grid.CurrentCell != null) EditField(Math.Max(0, grid.CurrentCell.ColumnIndex - 1));
+        if (grid.CurrentCell == null) return;
+        if (grid.CurrentCell.ColumnIndex > Fields.Length) throw new InvalidOperationException("Выберите ячейку с данными измерения.");
+        EditField(Math.Max(0, grid.CurrentCell.ColumnIndex - 1));
     }
 
     private void EditField(int fieldIndex)
@@ -584,7 +812,7 @@ internal sealed class DemoWindow : Form
         int[] ids = SelectedIds();
         if (ids.Length == 0) return;
         var row = file.Session.View().First(item => item.Id == ids[0]);
-        using (var prompt = new EditPrompt(Titles[fieldIndex], ids.Length == 1 ? FormatValue(row.Get(Fields[fieldIndex])) : ""))
+        using (var prompt = new EditPrompt(Titles[fieldIndex] + (ids.Length > 1 ? " · Изменить строк — " + ids.Length : ""), ids.Length == 1 ? FormatValue(row.Get(Fields[fieldIndex])) : ""))
         {
             if (prompt.ShowDialog(this) != DialogResult.OK) return;
             Run(() =>
@@ -632,18 +860,21 @@ internal sealed class DemoWindow : Form
 
     private void Restore()
     {
-        if (IsDirty && MessageBox.Show(this, "Несохранённые действия будут потеряны. Продолжить?",
-            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        if (!File.Exists(path + ".bak")) throw new IOException("Предыдущей версии пока нет.");
+        if (IsDirty) throw new InvalidOperationException("Перед восстановлением сохраните правки.");
+        if (MessageBox.Show(this, "Восстановить предыдущую версию таблицы и её исходные значения?",
+            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         Change("Восстановление из резервной копии", reason =>
         {
-            file = DemoTableFile.RestorePrevious(path, reason);
+            file = file.RestoreBackup(reason);
+            if (mirror) SetSource(null);
             savedCount = 0;
         });
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (IsDirty)
+        if (IsDirty && !RunningCheck)
         {
             var answer = MessageBox.Show(this, "Сохранить изменения перед выходом?", Text,
                 MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
@@ -658,6 +889,7 @@ internal sealed class DemoWindow : Form
         if (disposing)
         {
             sourceTimer.Dispose();
+            filterTimer.Dispose();
             if (database != null) database.Dispose();
         }
         base.Dispose(disposing);
@@ -670,7 +902,7 @@ internal sealed class DemoWindow : Form
         return Convert.ToString(value, CultureInfo.CurrentCulture);
     }
 
-    private static object ParseValue(string field, string input)
+    private object ParseValue(string field, string input)
     {
         if (field == "DT")
         {
@@ -678,7 +910,7 @@ internal sealed class DemoWindow : Form
             return DateTime.ParseExact(input.Trim(), new[] { "dd.MM.yyyy HH:mm:ss.FFFFFFF", "dd.MM.yyyy HH:mm", "dd.MM.yyyy" },
                 CultureInfo.InvariantCulture, DateTimeStyles.None);
         }
-        if (field == "RSKO") return MirrorSource.ParseNumber(input);
+        if (mirror && (field == "Conc" || field == "RSKO" || field == "SKO" || field == "ProbaConc")) return MirrorSource.ParseNumber(input);
         if (field == "Conc" || field == "SKO" || field == "ProbaConc")
         {
             if (String.IsNullOrWhiteSpace(input)) return null;

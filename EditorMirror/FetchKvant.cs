@@ -1,0 +1,98 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+using Kvant.Editor;
+
+internal sealed partial class DemoWindow
+{
+    private void FetchKvant(bool allDates)
+    {
+        if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
+        var table = WaitForKvant(allDates);
+        if (table == null) return;
+        var map = new ExportMap(table, 0);
+        string[] fields;
+        var rows = map.Parse(table, out fields);
+        if (!map.Fields.Contains("ID") && file.SourceRows.Count != 0)
+        {
+            var old = file.SourceRows.Values;
+            if (old.Any(r => ExternalId(r) != ""))
+                throw new InvalidOperationException("Выгрузка без ID. Для неё откройте «Копии» → «Создать пустую таблицу», чтобы не смешать её с записями с ID.");
+            if (!map.Fields.Contains("Time") && old.Any(r => r.Timestamp.HasValue && r.Timestamp.Value.TimeOfDay != TimeSpan.Zero))
+                throw new InvalidOperationException("КВАНТ не передал время. Включите «Вид» → «Время» и повторите. Таблица не изменена.");
+            if (!map.Fields.Contains("SKO") && old.Any(r => r.Get("SKO") != null))
+                throw new InvalidOperationException("КВАНТ не передал СКО. Включите «Вид» → «абс. СКО» и повторите. Таблица не изменена.");
+        }
+        var comparison = ImportPreview.Compare(file, rows, fields, map.Fields.Contains("ID"));
+        var warning = map.Fields.Contains("ID") ? "" :
+            "\nКВАНТ не передал ID. Изменённые записи могут добавиться как новые.";
+        if (!map.Fields.Contains("Time")) warning += "\nВремя отсутствует. Для точных дат включите «Вид» → «Время».";
+        if (MessageBox.Show(this, table.Sheet + "\n" + comparison + warning +
+            "\n\nЗагрузить текущую выборку в зеркало?", "Получить из КВАНТ · Сверка",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        SetSource(null);
+        ApplyExport(rows, fields, "КВАНТ · Excel");
+        SetView(true);
+    }
+
+    private ExportTable WaitForKvant(bool allDates)
+    {
+        using (var dialog = new Form { Text = "Получить из КВАНТ", StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(480, 150), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
+        using (var poll = new Timer { Interval = 850 })
+        {
+            var label = new Label { Left = 16, Top = 14, Width = 444, Height = 62,
+                Text = allDates ? "Открываю дежурную таблицу. Выбираю все даты и элементы." : "Запрашиваю все образцы текущей выборки. Фильтры КВАНТ сохранятся." };
+            var bar = new ProgressBar { Left = 16, Top = 78, Width = 444, Height = 10, Style = ProgressBarStyle.Marquee };
+            var cancel = new Button { Left = 340, Top = 103, Width = 120, Height = 30, Text = "Отмена", DialogResult = DialogResult.Cancel };
+            dialog.Controls.AddRange(new Control[] {label, bar, cancel});
+            dialog.CancelButton = cancel;
+            ExportTable last = null;
+            Exception failure = null, lastReadError = null;
+            var clock = new Stopwatch();
+            System.Collections.Generic.HashSet<int> previous = null;
+            dialog.Shown += delegate {
+                try
+                {
+                    previous = KvantBridge.Start(allDates);
+                    label.Text = "Ожидаю новую книгу Excel. В КВАНТ останутся выделены образцы текущей выборки. Отмена остановит ожидание.";
+                    clock.Start();
+                    poll.Start();
+                }
+                catch (Exception ex) { failure = ex; dialog.Close(); }
+            };
+            poll.Tick += delegate {
+                poll.Stop();
+                try
+                {
+                    var sheet = KvantBridge.NewSheet(previous);
+                    if (KvantBridge.Stable(last, sheet))
+                    {
+                        dialog.DialogResult = DialogResult.OK;
+                        return;
+                    }
+                    last = sheet;
+                    if (sheet != null) label.Text = "Читаю новую книгу Excel. Строк с заголовком — " + sheet.Rows.Count;
+                }
+                catch (Exception ex)
+                {
+                    last = null;
+                    lastReadError = ex.GetBaseException();
+                    if (ex is InvalidOperationException) { failure = ex; dialog.Close(); return; }
+                }
+                if (clock.Elapsed.TotalSeconds >= 45)
+                {
+                    failure = new InvalidOperationException("Не получена готовая таблица КВАНТ. Если выгрузка открылась, проверьте её и нажмите «Лист Excel»." +
+                        (lastReadError == null ? "" : "\n" + lastReadError.Message));
+                    dialog.Close();
+                }
+                else poll.Start();
+            };
+            if (dialog.ShowDialog(this) == DialogResult.OK) return last;
+            if (failure != null) throw failure;
+            return null;
+        }
+    }
+}
