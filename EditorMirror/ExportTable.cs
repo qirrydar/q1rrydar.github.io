@@ -116,6 +116,11 @@ internal sealed class ExportMap
         original = header < 0 ? Enumerable.Repeat("", table.Rows.Max(r => r.Cells.Length)).ToArray() :
             table.Rows[header].Cells;
         Fields = original.Select(MirrorSource.GuessField).ToArray();
+        // Only the mirror's own clipboard layout has an optional, empty ID column.
+        int id = Array.IndexOf(original, "ID источника");
+        if (id >= 0 && id + 1 < original.Length && original[id + 1] == "Состояние" &&
+            table.Rows.Skip(header + 1).All(r => String.IsNullOrWhiteSpace(r.Cell(id)) && !r.Invalid.Contains(id)))
+            Fields[id] = "";
         // КВАНТ repeats the same heading after each concentration.
         for (int i = 1; i < original.Length; i++)
             if (String.Equals(original[i].Trim(), "Размерность", StringComparison.OrdinalIgnoreCase))

@@ -7,8 +7,8 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.12.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.12.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.14.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.14.0.0")]
 
 internal static class Program
 {
@@ -25,17 +25,35 @@ internal static class Program
         bool mirror = checkMirror;
 #endif
         bool trial = mirror && args.Length == 1 && args[0] == "--trial";
+        bool together = mirror && args.Length == 2 && args[0] == "--together";
+        string instance = trial ? "KvantMirror.Trial" : "KvantMirror.Main";
+        System.Threading.Mutex gate = null;
         bool openCopy = mirror && args.Length == 1 &&
             String.Equals(Path.GetExtension(args[0]), ".kvantdemo", StringComparison.OrdinalIgnoreCase);
         string path = null;
         try
         {
+            if (mirror && (args.Length == 0 || trial || together))
+            {
+                bool first;
+                gate = new System.Threading.Mutex(false, @"Local\" + instance, out first);
+                if (!first)
+                {
+                    KvantLaunch.RestoreMirror(instance, together ? args[1] : null);
+                    if (together)
+                    {
+                        KvantLaunch.ShowClient(args[1], true);
+                        KvantLaunch.RestoreMirror(instance);
+                    }
+                    return 0;
+                }
+            }
             if (check || checkMirror)
                 path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".kvantdemo");
             else if (openCopy)
             {
                 path = Path.GetFullPath(args[0]);
-                if (!File.Exists(path)) throw new FileNotFoundException("Копия зеркала не найдена.");
+                if (!File.Exists(path) && !File.Exists(path + ".bak")) throw new FileNotFoundException("Копия зеркала не найдена.");
             }
             else if (mirror)
             {
@@ -46,12 +64,18 @@ internal static class Program
             }
             else path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Учебная таблица.kvantdemo");
 
-            DemoTableFile table = File.Exists(path) ? DemoTableFile.Open(path) :
+            DemoTableFile table = File.Exists(path) || File.Exists(path + ".bak") ?
+                DemoTableFile.OpenOrRecover(path, damaged => MessageBox.Show(
+                    (damaged == null ? "Таблица не найдена." : "Таблица повреждена. Сохраним повреждённый файл отдельно.\n" + damaged) +
+                    "\n\nВосстановить предыдущую версию из файла\n" + path + ".bak?\nПоследних изменений в ней может не быть.",
+                    "Восстановление таблицы", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) == DialogResult.Yes) :
                 DemoTableFile.Create(path, mirror ? new Measurement[0] : new[] {
                     Example(1, new DateTime(2026, 12, 9, 8, 30, 0), "Cu", 1.2345678901234567),
                     Example(2, new DateTime(2026, 12, 10, 14, 15, 0), "Fe", 2.5),
                     Example(3, new DateTime(2026, 12, 10, 9, 10, 0), "Cu", 0.125)
                 });
+            if (table == null) return 0;
             using (var window = new DemoWindow(path, table, mirror, trial ? "ПРОВЕРКА" : openCopy ? Path.GetFileName(path) : ""))
             {
                 if (check || checkMirror)
@@ -76,6 +100,13 @@ internal static class Program
                     Application.Run(window);
                     return result;
                 }
+                if (gate != null) window.Shown += delegate { KvantLaunch.SetProp(window.Handle, instance, new IntPtr(1)); };
+                if (together)
+                {
+                    window.BindClient(args[1]);
+                    try { KvantLaunch.ShowClient(args[1], true); }
+                    catch (Exception error) { MessageBox.Show(error.Message, "Совместный запуск · Зеркало доступно отдельно"); }
+                }
                 if (mirror && args.Length == 1 && !openCopy && !trial) window.Shown += delegate { window.OpenExport(Path.GetFullPath(args[0])); };
                 Application.Run(window);
             }
@@ -89,6 +120,7 @@ internal static class Program
         }
         finally
         {
+            if (gate != null) gate.Dispose();
             if ((check || checkMirror) && path != null)
                 foreach (string file in new[] { path, path + ".bak", path + ".lock" })
                     if (File.Exists(file)) File.Delete(file);
@@ -110,7 +142,7 @@ internal sealed partial class DemoWindow : Form
 {
     private readonly string[] Fields = { "DT", "Name", "Element", "Conc", "Razm", "SKO", "ProbaConc", "ProbaRazm" };
     private readonly string[] Titles = { "Дата и время", "Название", "Элемент", "В образце", "Ед. образца", "СКО", "В пробе", "Ед. пробы" };
-    private readonly DataGridView grid = new DataGridView();
+    private readonly DataGridView grid = new MeasurementGrid();
     private readonly TextBox search = new TextBox { Width = 170 };
     private readonly TextBox element = new TextBox { Width = 48 };
     private readonly DateTimePicker from = MakeDateFilter();
@@ -238,6 +270,7 @@ internal sealed partial class DemoWindow : Form
         var sourceActions = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top };
         if (mirror)
         {
+            AddClientButton(sourceActions);
             var fetch = new ToolStripSplitButton("Получить всё из КВАНТ") {
                 ToolTipText = "Включить столбцы измерений, снять фильтры, выделить все образцы и вызвать экспорт Excel"
             };
@@ -249,18 +282,20 @@ internal sealed partial class DemoWindow : Form
                 if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
                 PreviewExport(ExcelSelection.Active(true), "Активный лист Excel", null, null);
             });
-            AddAction(sourceActions, "Подключить БД", ConnectDatabase);
-            AddAction(sourceActions, "Вставить из буфера", () => OpenExport(null, false));
-            AddAction(sourceActions, "Диапазон Excel", () =>
+            AddAction(sourceActions, "Загрузить файл", () => ChooseSource(false));
+            var more = new ToolStripDropDownButton("Ещё");
+            more.DropDownItems.Add("Вставить из буфера", null, delegate { Run(() => OpenExport(null, false)); });
+            more.DropDownItems.Add("Диапазон Excel", null, delegate { Run(() =>
             {
                 if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
                 PreviewExport(ExcelSelection.Active(), "Выделение Excel", null, null);
-            });
-            AddAction(sourceActions, "Загрузить файл", () => ChooseSource(false));
-            AddAction(sourceActions, "Следить за файлом", () => ChooseSource(true));
+            }); });
+            more.DropDownItems.Add("Подключить БД", null, delegate { Run(ConnectDatabase); });
+            more.DropDownItems.Add("Следить за файлом", null, delegate { Run(() => ChooseSource(true)); });
+            sourceActions.Items.Add(more);
             AddAction(sourceActions, "Остановить", () => SetSource(null));
             bottom.Items.Add(sourceStatus);
-            sourceStatus.Text = "Ожидает выгрузку";
+            sourceStatus.Text = "Совместный запуск — КВАНТ ▾ → Создать ярлык";
             sourceTimer.Tick += delegate { PollSourceIfChanged(); };
         }
         Controls.Add(grid);
@@ -294,7 +329,7 @@ internal sealed partial class DemoWindow : Form
         viewingSource = source;
         sourceButton.Checked = source;
         localButton.Checked = !source;
-        Text = "KvantMirror 0.12" + (workspace.Length == 0 ? "" : " · " + workspace) +
+        Text = "KvantMirror 0.14" + (workspace.Length == 0 ? "" : " · " + workspace) +
             (source ? " · Исходные значения · Только чтение" : " · Мои правки");
         foreach (ToolStripItem item in actions.Items)
             item.Enabled = !source || item.Text == "Копировать строки" || item.Text == "Сохранить" || item.Text == "Журнал" || item.Text == "Копии";
@@ -486,6 +521,7 @@ internal sealed partial class DemoWindow : Form
 
     private void PollSourceIfChanged()
     {
+        if (!Enabled) return;
         if (database != null || sourcePath == null) { PollSource(); return; }
         try
         {

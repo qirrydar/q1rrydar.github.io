@@ -1,8 +1,8 @@
 {
   "EditorCore/DemoTableFile.cs": {
-    "mtime": 1797528933.7350922,
-    "seen": 1797529089.0105944,
-    "ast_hash": "592bdc0df640f1fcd53d4f0455612c64",
+    "mtime": 1797603361.867887,
+    "seen": 1797603668.9839988,
+    "ast_hash": "190e5c6470f348bb55064785dd7e4959",
     "semantic_hash": ""
   },
   "EditorCore/EditorSession.cs": {
@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   "EditorCore/SmokeCheck.cs": {
-    "mtime": 1796922712.9955702,
-    "seen": 1797480834.0718763,
-    "ast_hash": "c9dd1dead4a0a87094667f82284897c6",
+    "mtime": 1797603426.7720804,
+    "seen": 1797603668.9839988,
+    "ast_hash": "d13fb31bb1bfe083b2980f378904e595",
     "semantic_hash": ""
   },
   "EditorDemo/EditPrompt.cs": {
@@ -30,9 +30,9 @@
     "semantic_hash": ""
   },
   "EditorDemo/Program.cs": {
-    "mtime": 1797531954.9501743,
-    "seen": 1797532087.8474128,
-    "ast_hash": "bae9631e0abba64d0e8d3aea806fedc9",
+    "mtime": 1797603371.05702,
+    "seen": 1797603668.9839988,
+    "ast_hash": "275922240e377bb7cd86e6e14a212ac0",
     "semantic_hash": ""
   },
   "EditorDemo/TableIndicator.cs": {
@@ -66,9 +66,9 @@
     "semantic_hash": ""
   },
   "EditorMirror/ExportTable.cs": {
-    "mtime": 1797531407.930721,
-    "seen": 1797532087.8474128,
-    "ast_hash": "babd88dc9514c1bff0953f252949fcf4",
+    "mtime": 1797603298.810579,
+    "seen": 1797603668.9839988,
+    "ast_hash": "7e538971a94f0ed68d0593dd61665c47",
     "semantic_hash": ""
   },
   "EditorMirror/ImportPreview.cs": {
@@ -78,9 +78,9 @@
     "semantic_hash": ""
   },
   "EditorMirror/MirrorSource.cs": {
-    "mtime": 1797531534.5876882,
-    "seen": 1797532087.8474128,
-    "ast_hash": "37d839d9d5bd144d4a5ae1ab40e75394",
+    "mtime": 1797603297.3093204,
+    "seen": 1797603668.9839988,
+    "ast_hash": "d807085c73ac039ae919e13970388d17",
     "semantic_hash": ""
   },
   "FormatLab/CheckDirect.cs": {
@@ -132,9 +132,9 @@
     "semantic_hash": ""
   },
   "EditorMirror/READ-ME.txt": {
-    "mtime": 1797532026.1685255,
-    "seen": 1797532087.8474128,
-    "ast_hash": "dfa876bca23e42d148f278fda6a6593f",
+    "mtime": 1797603444.5853877,
+    "seen": 1797603668.9839988,
+    "ast_hash": "b0e7a486994178707011a08f41efc62f",
     "semantic_hash": ""
   },
   "FormatLab/README.md": {
@@ -156,9 +156,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1796922731.5817552,
-    "seen": 1797480834.0723925,
-    "ast_hash": "e221df78f234221db877a5df43b18b4c",
+    "mtime": 1797603546.8418767,
+    "seen": 1797603668.9839988,
+    "ast_hash": "37ac01eef54dae48695c5889a7425dfb",
     "semantic_hash": ""
   },
   "\u0417\u0430\u0432\u0442\u0440\u0430-\u043d\u0430-\u043a\u043e\u043c\u043f\u044c\u044e\u0442\u0435\u0440\u0435-\u041a\u0412\u0410\u041d\u0422.md": {
@@ -186,9 +186,9 @@
     "semantic_hash": ""
   },
   "EditorMirror/WorkflowCheck.cs": {
-    "mtime": 1797529025.350691,
-    "seen": 1797529089.0105944,
-    "ast_hash": "827a8d716f4931eb365f594bb923325f",
+    "mtime": 1797603444.5663846,
+    "seen": 1797603668.9839988,
+    "ast_hash": "3fce6b2a76814c4aa96ba146a373bf0b",
     "semantic_hash": ""
   },
   "FormatLab/KvantFileAccess.md": {
@@ -216,15 +216,15 @@
     "semantic_hash": ""
   },
   "EditorMirror/FetchKvant.cs": {
-    "mtime": 1797531954.9621773,
-    "seen": 1797532087.8474128,
-    "ast_hash": "54408759e857da1436ed5d264e9953fb",
+    "mtime": 1797601796.4891253,
+    "seen": 1797602009.2683058,
+    "ast_hash": "c2b5160dccf8417d425ea2477d3f7174",
     "semantic_hash": ""
   },
   "EditorMirror/KvantBridge.cs": {
-    "mtime": 1797532026.1785276,
-    "seen": 1797532087.8474128,
-    "ast_hash": "2bacd5465ca65dd07d175f289aa14979",
+    "mtime": 1797532494.2252479,
+    "seen": 1797602009.2683058,
+    "ast_hash": "dbc6e8e013175523124dee009eff5430",
     "semantic_hash": ""
   },
   "FormatLab/CheckExcelDesktop.cs": {
@@ -237,6 +237,42 @@
     "mtime": 1797530136.9104848,
     "seen": 1797532087.8474128,
     "ast_hash": "1727dc56a07487b8356e351b2d676319",
+    "semantic_hash": ""
+  },
+  "EditorMirror/KvantLaunch.cs": {
+    "mtime": 1797603330.8907363,
+    "seen": 1797603668.9839988,
+    "ast_hash": "3e5ccb5ba34fcfc392ecd583845e3f6d",
+    "semantic_hash": ""
+  },
+  "AGENTS.md": {
+    "mtime": 1797603629.15914,
+    "seen": 1797603668.9839988,
+    "ast_hash": "f626e37309cbc1469d3ede6232d149eb",
+    "semantic_hash": ""
+  },
+  "\u041e\u0442\u0447\u0451\u0442-KvantMirror-0.11.txt": {
+    "mtime": 1797532117.302054,
+    "seen": 1797602009.2683058,
+    "ast_hash": "e21a7aa4a7132e3b29904df242cbcf1d",
+    "semantic_hash": ""
+  },
+  "EditorDemo/MeasurementGrid.cs": {
+    "mtime": 1797603311.03458,
+    "seen": 1797603668.9839988,
+    "ast_hash": "66f3fd4455308ad5d4d3e24ad62c8900",
+    "semantic_hash": ""
+  },
+  "\u041e\u0442\u0447\u0451\u0442-KvantMirror-0.13-QA.txt": {
+    "mtime": 1797603160.083928,
+    "seen": 1797603668.9839988,
+    "ast_hash": "cbfd448ed0bc7fc53cc0bd90e14a2a52",
+    "semantic_hash": ""
+  },
+  "\u041e\u0442\u0447\u0451\u0442-KvantMirror-0.14-QA.txt": {
+    "mtime": 1797603665.760393,
+    "seen": 1797603668.9839988,
+    "ast_hash": "aeda17c259fd03e0290924867b9a2454",
     "semantic_hash": ""
   }
 }

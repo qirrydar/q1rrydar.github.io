@@ -10,6 +10,9 @@ internal sealed partial class DemoWindow
     private void FetchKvant(bool allDates)
     {
         if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
+        KvantLaunch.RequireClient(ClientPath);
+        if (Type.GetTypeFromProgID("Excel.Application") == null)
+            throw new InvalidOperationException("Для экспорта нужен Excel. Если есть готовая выгрузка, нажмите «Загрузить файл».");
         var table = WaitForKvant(allDates);
         if (table == null) return;
         var map = new ExportMap(table, 0);
@@ -30,7 +33,7 @@ internal sealed partial class DemoWindow
             "\nКВАНТ не передал ID. Изменённые записи могут добавиться как новые.";
         if (!map.Fields.Contains("Time")) warning += "\nВремя отсутствует. Для точных дат включите «Вид» → «Время».";
         if (MessageBox.Show(this, table.Sheet + "\n" + comparison + warning +
-            "\n\nЗагрузить текущую выборку в зеркало?", "Получить из КВАНТ · Сверка",
+            (allDates ? "\n\nЗагрузить все полученные строки в зеркало?" : "\n\nЗагрузить текущую выборку в зеркало?"), "Получить из КВАНТ · Сверка",
             MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         SetSource(null);
         ApplyExport(rows, fields, "КВАНТ · Excel");

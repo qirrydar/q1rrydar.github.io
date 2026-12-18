@@ -8,12 +8,14 @@
   "6": "ExcelExport.Read",
   "7": "read_copy.py",
   "8": "TableIndicator",
-  "9": "Measurement",
+  "9": "DemoTableFile",
   "10": "Что собрать на компьютере КВАНТ-2А",
   "11": "Проверка формата FreeMeasures",
   "12": "Совместный запуск КВАНТ-2А и KvantMirror",
   "13": "Build.ps1",
   "14": "Offline",
   "15": "Как КВАНТ-2А открывает дежурную таблицу",
-  "16": "PrepareNet40.ps1"
+  "16": "PrepareNet40.ps1",
+  "17": "ExcelExport.Read",
+  "18": "MeasurementGrid.GetClipboardContent"
 }

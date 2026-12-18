@@ -115,7 +115,41 @@ namespace Kvant.Editor
 
         public static DemoTableFile RestorePrevious(string path, string reason)
         {
-            return Open(path).RestoreBackup(reason);
+            if (String.IsNullOrWhiteSpace(reason)) throw new ArgumentException("A restore reason is required.", "reason");
+            bool recovered = false;
+            var file = OpenOrRecover(path, delegate { recovered = true; return true; });
+            return recovered ? file : file.RestoreBackup(reason);
+        }
+
+        internal static DemoTableFile OpenOrRecover(string path, Func<string, bool> confirm)
+        {
+            path = FullPath(path);
+            byte[] current = null;
+            try
+            {
+                current = File.ReadAllBytes(path);
+                return new DemoTableFile(path, current, Parse(current));
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is XmlException || ex is InvalidDataException || ex is FormatException ||
+                      ex is ArgumentException || ex is OverflowException || ex is FileNotFoundException) ||
+                    !File.Exists(path + ".bak")) throw;
+            }
+            using (Lock(path))
+            {
+                byte[] backup = File.ReadAllBytes(path + ".bak");
+                var snapshot = Parse(backup);
+                var previous = new DemoTableFile(path, backup, snapshot);
+                previous.History().Count();
+                string damaged = current == null ? null : path + "." + Guid.NewGuid().ToString("N") + ".damaged";
+                if (!confirm(damaged)) return null;
+                if ((current == null ? File.Exists(path) : !File.ReadAllBytes(path).SequenceEqual(current)) ||
+                    !File.ReadAllBytes(path + ".bak").SequenceEqual(backup))
+                    throw new IOException("Во время восстановления файлы изменились. Откройте таблицу заново.");
+                previous.revision = Publish(path, snapshot, current != null, damaged);
+                return previous;
+            }
         }
 
         internal DemoTableFile RestoreBackup(string reason)
@@ -170,7 +204,7 @@ namespace Kvant.Editor
             return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
 
-        private static byte[] Publish(string path, XDocument snapshot, bool replace)
+        private static byte[] Publish(string path, XDocument snapshot, bool replace, string preserveAs = null)
         {
             byte[] data;
             using (var buffer = new MemoryStream())
@@ -191,7 +225,7 @@ namespace Kvant.Editor
                     stream.Write(data, 0, data.Length);
                     stream.Flush(true);
                 }
-                if (replace) File.Replace(staged, path, path + ".bak");
+                if (replace) File.Replace(staged, path, preserveAs ?? path + ".bak");
                 else File.Move(staged, path);
                 return data;
             }

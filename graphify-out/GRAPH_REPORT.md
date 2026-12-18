@@ -1,17 +1,17 @@
-# Graph Report - квант-2а  (2026-12-17)
+# Graph Report - квант-2а  (2026-12-18)
 
 ## Corpus Check
-- 35 files · ~27,218 words
+- 38 files · ~32,955 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 9 file(s) not represented in the graph (top: .cmd 3, .exe 2, .zip 2)
+- Unclassified: 12 file(s) not represented in the graph (top: .exe 3, .cmd 3, .zip 3)
 
 ## Summary
-- 442 nodes · 1300 edges · 17 communities (11 shown, 6 thin omitted)
-- Extraction: 89% EXTRACTED · 11% INFERRED · 0% AMBIGUOUS · INFERRED: 137 edges (avg confidence: 0.85)
+- 493 nodes · 1432 edges · 19 communities (11 shown, 8 thin omitted)
+- Extraction: 91% EXTRACTED · 9% INFERRED · 0% AMBIGUOUS · INFERRED: 135 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `ce122c27`
+- Built from commit: `b0fc306c`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -25,67 +25,71 @@
 - ExcelExport.Read
 - read_copy.py
 - TableIndicator
-- Measurement
+- DemoTableFile
 - Что собрать на компьютере КВАНТ-2А
 - Проверка формата FreeMeasures
 - Совместный запуск КВАНТ-2А и KvantMirror
 - Offline
 - Как КВАНТ-2А открывает дежурную таблицу
+- ExcelExport.Read
+- MeasurementGrid.GetClipboardContent
 
 ## God Nodes (most connected - your core abstractions)
-1. `DemoWindow` - 79 edges
-2. `KvantBridge` - 41 edges
-3. `DemoTableFile` - 30 edges
-4. `EditorSession` - 30 edges
+1. `DemoWindow` - 89 edges
+2. `KvantBridge` - 42 edges
+3. `DemoTableFile` - 34 edges
+4. `EditorSession` - 24 edges
 5. `BdeSource` - 23 edges
-6. `RowChange` - 18 edges
-7. `Measurement` - 17 edges
-8. `ExportTable` - 16 edges
-9. `ImportPreview` - 16 edges
-10. `AuditEntry` - 15 edges
+6. `KvantLaunch` - 19 edges
+7. `RowChange` - 15 edges
+8. `Measurement` - 15 edges
+9. `ImportPreview` - 15 edges
+10. `Offline` - 14 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `Ядро редактора` --references--> `EditorSession`  [INFERRED]
   README.md → EditorCore/EditorSession.cs
 - `Ядро редактора` --references--> `Measurement`  [INFERRED]
   README.md → EditorCore/Measurement.cs
+- `DemoWindow` --references--> `DemoTableFile`  [EXTRACTED]
+  EditorDemo/Program.cs → EditorCore/DemoTableFile.cs
 - `DemoWindow` --references--> `ExportMap`  [EXTRACTED]
   EditorDemo/Program.cs → EditorMirror/ExportTable.cs
-- `DemoTableFile` --references--> `EditorSession`  [EXTRACTED]
-  EditorCore/DemoTableFile.cs → EditorCore/EditorSession.cs
+- `DemoWindow` --defines--> `ClientPath`  [EXTRACTED]
+  EditorDemo/Program.cs → EditorMirror/KvantLaunch.cs
 
 ## Import Cycles
 - None detected.
 
-## Communities (17 total, 6 thin omitted)
+## Communities (19 total, 8 thin omitted)
 
 ### Community 0 - "DemoWindow"
 Cohesion: 0.06
-Nodes (7): EditPrompt, Reason, Value, DemoWindow, IsDirty, ExportMap, ExportTable
+Nodes (6): EditPrompt, Reason, Value, DemoWindow, IsDirty, ClientPath
 
 ### Community 1 - "IntPtr"
-Cohesion: 0.09
-Nodes (4): BdeSource, KvantBridge, Visitor, MakeFixtures
+Cohesion: 0.07
+Nodes (7): BdeSource, KvantBridge, Visitor, KvantLaunch, Visitor, CompareFixture, MakeFixtures
 
 ### Community 2 - "EditorSession"
-Cohesion: 0.08
-Nodes (18): DemoTableFile, Session, SourceChanged, SourceRows, AuditEntry, Changes, Reason, UtcTime (+10 more)
+Cohesion: 0.12
+Nodes (13): AuditEntry, Changes, Reason, UtcTime, EditorSession, Audit, CanUndo, ChangedCount (+5 more)
 
 ### Community 5 - "Measurement"
-Cohesion: 0.15
-Nodes (11): Measurement, Element, Id, Name, Timestamp, Инспектор заголовков, КВАНТ-2А — исследование дежурной таблицы, Проверки на копии (+3 more)
+Cohesion: 0.10
+Nodes (17): Где смотреть код, Как продолжить работу над KvantMirror, Сборка и следующая проверка, Состояние на 18 декабря 2026 года, Measurement, Element, Id, Name (+9 more)
 
 ### Community 6 - "ExcelExport.Read"
-Cohesion: 0.13
-Nodes (3): ExcelExport, ExcelSelection, ExportLine
+Cohesion: 0.10
+Nodes (7): ExcelSelection, ExportLine, ExportMap, ExportTable, ImportPreview, MirrorSource, CheckExcelDesktop
 
 ### Community 7 - "read_copy.py"
 Cohesion: 0.20
 Nodes (6): check(), decode(), number(), read_copy(), inspect_table(), main()
 
-### Community 9 - "Measurement"
-Cohesion: 0.14
-Nodes (4): ImportPreview, MirrorSource, CheckDirect, CompareFixture
+### Community 9 - "DemoTableFile"
+Cohesion: 0.13
+Nodes (5): DemoTableFile, Session, SourceChanged, SourceRows, Program
 
 ### Community 10 - "Что собрать на компьютере КВАНТ-2А"
 Cohesion: 0.33
@@ -104,24 +108,24 @@ Cohesion: 0.33
 Nodes (5): Где находится таблица, Как КВАНТ-2А открывает дежурную таблицу, Почему открытый журнал не даёт доступ другому приложению, Что проверено в работающей копии, Что это означает для зеркала
 
 ## Knowledge Gaps
-- **19 isolated node(s):** `IsDirty`, `Reason`, `Value`, `Dialog`, `Main` (+14 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 77 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **6 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **20 isolated node(s):** `Session`, `SourceRows`, `SourceChanged`, `IsDirty`, `ClientPath` (+15 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 90 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **8 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `DemoWindow` connect `DemoWindow` to `IntPtr`, `EditorSession`, `system`, `ExcelExport.Read`, `TableIndicator`, `Measurement`?**
-  _High betweenness centrality (0.234) - this node is a cross-community bridge._
-- **What connects `IsDirty`, `Reason`, `Value` to the rest of the system?**
-  _19 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Why does `DemoWindow` connect `DemoWindow` to `IntPtr`, `EditorSession`, `system`, `ParadoxCopy`, `ExcelExport.Read`, `TableIndicator`, `DemoTableFile`, `ExcelExport.Read`?**
+  _High betweenness centrality (0.302) - this node is a cross-community bridge._
+- **What connects `Session`, `SourceRows`, `SourceChanged` to the rest of the system?**
+  _20 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `DemoWindow` be split into smaller, more focused modules?**
-  _Cohesion score 0.05982905982905983 - nodes in this community are weakly interconnected._
-- **Why does `EditorSession` connect `EditorSession` to `DemoWindow`, `system`, `ParadoxCopy`, `Measurement`, `ExcelExport.Read`?**
-  _High betweenness centrality (0.094) - this node is a cross-community bridge._
+  _Cohesion score 0.05717852684144819 - nodes in this community are weakly interconnected._
+- **Why does `EditorSession` connect `EditorSession` to `system`, `ParadoxCopy`, `Measurement`, `ExcelExport.Read`, `DemoTableFile`?**
+  _High betweenness centrality (0.073) - this node is a cross-community bridge._
 - **Should `IntPtr` be split into smaller, more focused modules?**
-  _Cohesion score 0.08857808857808858 - nodes in this community are weakly interconnected._
-- **Why does `KvantBridge` connect `IntPtr` to `DemoWindow`, `system`?**
-  _High betweenness centrality (0.076) - this node is a cross-community bridge._
+  _Cohesion score 0.06525252525252526 - nodes in this community are weakly interconnected._
+- **Why does `DemoTableFile` connect `DemoTableFile` to `DemoWindow`, `EditorSession`, `system`, `ExcelExport.Read`?**
+  _High betweenness centrality (0.072) - this node is a cross-community bridge._
 - **Should `EditorSession` be split into smaller, more focused modules?**
-  _Cohesion score 0.07711711711711712 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.1241565452091768 - nodes in this community are weakly interconnected._

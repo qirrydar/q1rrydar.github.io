@@ -79,6 +79,8 @@ internal static class MirrorSource
                 try
                 {
                     string[] cells = row.Cells;
+                    if (id >= 0 && columns.Take(4).All(i => String.IsNullOrWhiteSpace(cells[i])))
+                        throw new FormatException("Есть ID, но нет данных измерения. Проверьте выгрузку. Таблица не изменена.");
                     var values = new Dictionary<string, object>();
                     for (int i = 0; i < Fields.Length; i++)
                     {
@@ -158,6 +160,8 @@ internal static class MirrorSource
         if (!Double.TryParse(text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out number) ||
             Double.IsInfinity(number) || Double.IsNaN(number))
             throw new FormatException("Не распознано число «" + text + "».");
+            if (number == 0 && text.TakeWhile(c => c != 'e' && c != 'E').Any(c => c >= '1' && c <= '9'))
+                throw new FormatException("Число «" + text + "» слишком мало для хранения без потери значения.");
         return number;
     }
 

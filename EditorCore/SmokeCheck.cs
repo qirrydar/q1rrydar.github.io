@@ -124,6 +124,26 @@ internal static class SmokeCheck
                 "Restore lost history or save duplicated it.");
             Require(DemoTableFile.RestorePrevious(path, "Return to edited version")
                 .Session.View().First().Name == name, "Replaced version was not backed up.");
+            var backup = File.ReadAllBytes(path + ".bak");
+            File.WriteAllText(path, "<broken");
+            Require(DemoTableFile.OpenOrRecover(path, delegate { return false; }) == null &&
+                File.ReadAllText(path) == "<broken", "Cancelled recovery modified the table.");
+            var recovered = DemoTableFile.RestorePrevious(path, "Recover damaged primary");
+            Require(recovered.Session.View().First().Name == records.Last().Name &&
+                File.ReadAllBytes(path + ".bak").SequenceEqual(backup) &&
+                File.ReadAllText(Directory.GetFiles(directory, "*.damaged").Single()) == "<broken",
+                "Recovery did not preserve the damaged file or backup.");
+            File.Delete(path);
+            Require(DemoTableFile.OpenOrRecover(path, damaged => damaged == null).Session.View().Count == records.Length,
+                "Missing primary was not recovered.");
+            File.WriteAllText(path, "<broken");
+            File.WriteAllText(path + ".bak", "<broken-backup");
+            try
+            {
+                DemoTableFile.OpenOrRecover(path, delegate { throw new Exception("Offered invalid backup."); });
+                throw new Exception("Accepted invalid backup.");
+            }
+            catch (System.Xml.XmlException) { Require(File.ReadAllText(path) == "<broken", "Overwrote damaged primary."); }
         }
         finally
         {
