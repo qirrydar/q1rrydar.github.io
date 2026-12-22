@@ -61,7 +61,7 @@ if ($Release -and !$Demo) {
     }
     & (Join-Path $PSScriptRoot 'CHECK-XP.cmd') --quiet
     if ($LASTEXITCODE -ne 0) { throw 'Release executable self-test failed.' }
-    $files = 'KvantMirror.exe', 'READ-ME.txt', 'SAMPLE.csv', 'CHECK-XP.cmd', 'TEST-IMPORT.cmd' |
+    $files = 'KvantMirror.exe', 'READ-ME.txt', 'SAMPLE.csv', 'SAMPLE-SERIES.csv', 'CHECK-XP.cmd', 'TEST-IMPORT.cmd' |
         ForEach-Object { Join-Path $PSScriptRoot $_ }
     Compress-Archive -LiteralPath $files -DestinationPath (Join-Path $root 'KvantMirror-XP.zip') -Force
 }

@@ -7,8 +7,8 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.15.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.15.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.16.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.16.0.0")]
 
 internal static class Program
 {
@@ -100,6 +100,7 @@ internal static class Program
                     Application.Run(window);
                     return result;
                 }
+                if (gate != null) window.Shown += delegate { window.ResumeWatch(); };
                 if (gate != null) window.Shown += delegate { KvantLaunch.SetProp(window.Handle, instance, new IntPtr(1)); };
                 if (together)
                 {
@@ -274,7 +275,7 @@ internal sealed partial class DemoWindow : Form
             more.DropDownItems.Add("Подключить БД", null, delegate { Run(ConnectDatabase); });
             more.DropDownItems.Add("Следить за файлом", null, delegate { Run(() => ChooseSource(true)); });
             sourceActions.Items.Add(more);
-            AddAction(sourceActions, "Остановить", () => SetSource(null));
+            AddAction(sourceActions, "Остановить", () => StopWatch());
             bottom.Items.Add(sourceStatus);
             sourceStatus.Text = "Импорт и ярлык — в меню «Вид»";
             sourceTimer.Tick += delegate { PollSourceIfChanged(); };
@@ -313,7 +314,7 @@ internal sealed partial class DemoWindow : Form
         localButton.Checked = !source;
         grid.ReadOnly = source;
         grid.Columns["Origin"].ReadOnly = grid.Columns["State"].ReadOnly = true;
-        Text = "Дежурная таблица · KvantMirror 0.15" + (workspace.Length == 0 ? "" : " · " + workspace) +
+        Text = "Дежурная таблица · KvantMirror 0.16" + (workspace.Length == 0 ? "" : " · " + workspace) +
             (source ? " · Исходные значения · Только чтение" : " · Мои правки");
         foreach (ToolStripItem item in actions.Items)
             item.Enabled = !source || item.Text == "Копировать строки" || item.Text == "Сохранить" || item.Text == "Журнал" || item.Text == "Копии";
@@ -483,9 +484,64 @@ internal sealed partial class DemoWindow : Form
         sourceTimer.Start();
     }
 
+    private bool watchRemembered;
+    private string WatchFile { get { return path + ".watch"; } }
+
+    private void RememberWatch()
+    {
+        if (database != null || sourceMap == null || sourcePath == null)
+            throw new InvalidOperationException("Сначала выберите «Следить за файлом» и подтвердите импорт.");
+        if (!RunningCheck && !String.Equals(path, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "KvantMirror", workspace == "ПРОВЕРКА" ? "Trial" : "", "Table.kvantdemo"), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Автозагрузка доступна в основной и проверочной таблицах.");
+        if (!RunningCheck && MessageBox.Show(this, "После запуска автоматически загружать изменения из файла?\n" +
+            sourcePath + "\nИспользуйте один файл для одного прибора. Обновления будут сохраняться в зеркале.",
+            "Наблюдение за выгрузкой", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        using (var buffer = new MemoryStream())
+        using (var writer = new BinaryWriter(buffer))
+        {
+            writer.Write("KMwatch1");
+            writer.Write(sourcePath);
+            sourceMap.WriteLayout(writer);
+            writer.Flush();
+            File.WriteAllBytes(WatchFile,buffer.ToArray());
+        }
+        watchRemembered = true;
+        sourceStatus.Text = "Автозагрузка · " + Path.GetFileName(sourcePath);
+    }
+
+    private void StopWatch()
+    {
+        SetSource(null);
+    }
+
+    internal void ResumeWatch()
+    {
+        if (!File.Exists(WatchFile)) return;
+        try
+        {
+            if (file.SourceRows.Count == 0) throw new InvalidDataException("Сначала подтвердите первую выгрузку.");
+            using (var reader = new BinaryReader(new MemoryStream(ExportTable.Snapshot(WatchFile))))
+            {
+                if (reader.ReadString() != "KMwatch1") throw new InvalidDataException("Повреждена настройка наблюдения.");
+                string selected = reader.ReadString();
+                if (!Path.IsPathRooted(selected) || !new[] {".xlsx",".csv",".tsv",".txt"}.Contains(Path.GetExtension(selected).ToLowerInvariant()))
+                    throw new InvalidDataException("Неверный формат выгрузки.");
+                watchRemembered = true;
+                sourceMap = new ExportMap(reader);
+                sourcePath = selected;
+            }
+            sourceStatus.Text = "Автозагрузка · " + Path.GetFileName(sourcePath);
+            sourceTimer.Start();
+        }
+        catch (Exception ex) { sourceStatus.Text = "Автозагрузка остановлена · " + ex.Message; }
+    }
+
     internal void SetSource(string selected)
     {
         sourceTimer.Stop();
+        if (watchRemembered) { File.Delete(WatchFile); watchRemembered = false; }
         lastLength = -1;
         lastFileCheck = DateTime.MinValue;
         if (database != null) database.Dispose();

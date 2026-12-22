@@ -151,6 +151,47 @@ internal sealed partial class DemoWindow
         }
     }
 
+    private static readonly string[] SummaryFields = { "Conc", "SKO", "RSKO" };
+
+    private static bool DiffersAtFourPlaces(Measurement source, Measurement computed)
+    {
+        return source != null && SummaryFields.Any(field => source.Get(field) != null &&
+            (computed.Get(field) == null || Math.Round((double)source.Get(field),4) != Math.Round((double)computed.Get(field),4)));
+    }
+
+    private void CompareSeries()
+    {
+        var row = ActiveRecord();
+        Measurement original;
+        file.SourceRows.TryGetValue(row.Id, out original);
+        var local = file.Session.GetRow(row.Id);
+        var values = JournalMath.Decode((string)row.Get("Replicates"));
+        if (values.Length == 0) throw new InvalidOperationException("В выбранной строке нет серии. Откройте «Мои правки» и введите концентрации.");
+        var calculated = JournalMath.Summary(row,values);
+        using (var dialog = JournalDialog("Сверка серии · " + row.Name, 660, 268))
+        {
+            string[] labels = { "Показатель", "С в образце", "СКО", "ОСКО, %" };
+            string[] titles = { "Источник", "Мои правки", "По серии" };
+            var records = new[] {original,local,calculated};
+            for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++)
+            {
+                string text = i == 0 ? labels[j] : j == 0 ? titles[i-1] : records[i-1] == null ? "" :
+                    FormatValue(records[i-1].Get(SummaryFields[j-1]));
+                var box = new TextBox { ReadOnly = true, Text = text.Length == 0 ? "—" : text, TabStop = i*j != 0,
+                    Left = 10 + j*160, Top = 12 + i*31, Width = 158, BackColor = i*j == 0 ? SystemColors.Control : SystemColors.Window };
+                dialog.Controls.Add(box);
+            }
+            dialog.Controls.Add(new Label {Left = 12, Top = 142, Width = 636, Height = 68,
+                Text = "Определений — " + values.Length + ". СКО по n − 1. ОСКО от модуля среднего.\n" +
+                    (original == null ? "Локальная строка без источника." : DiffersAtFourPlaces(original, calculated) ?
+                    "Есть отличие от источника при округлении до 4 знаков. Проверьте точность исходной серии." :
+                    "По заполненным полям источника расхождений до 4 знаков не найдено.") });
+            DialogButton(dialog, "Закрыть", 510, 138, DialogResult.Cancel);
+            dialog.ShowDialog(this);
+        }
+    }
+
     private void Quality()
     {
         using (var dialog = JournalDialog("Контроль качества · выборка", 600, 412))
@@ -175,6 +216,12 @@ internal sealed partial class DemoWindow
                     double? relative = (double?)row.Get("RSKO");
                     var issues = new List<string>();
                     if (values.Length < 2) issues.Add("нет полной серии");
+                    else
+                    {
+                        Measurement original;
+                        if (file.SourceRows.TryGetValue(row.Id,out original) &&
+                            DiffersAtFourPlaces(original,JournalMath.Summary(row,values))) issues.Add("расхождение с источником");
+                    }
                     if (row.Get("ManualResult") != null) issues.Add("ручная правка");
                     if (!relative.HasValue) issues.Add("нет ОСКО");
                     else if (relative < 0 || (double?)row.Get("SKO") < 0) issues.Add("отрицательное отклонение");

@@ -39,6 +39,23 @@ internal sealed partial class DemoWindow
                 File.WriteAllText(csv, header + row);
                 test.SetSource(csv);
                 test.PollSourceIfChanged();
+                test.RememberWatch();
+                using (var again = new DemoWindow(temp, DemoTableFile.Open(temp),true))
+                {
+                    again.RunningCheck = true;
+                    again.ResumeWatch();
+                    Require(again.sourcePath == csv && again.sourceTimer.Enabled, "watch restored");
+                    File.WriteAllText(csv,header.Replace("Название","Другое") + row);
+                    again.PollSourceIfChanged();
+                    again.PollSourceIfChanged();
+                    Require(again.sourceStatus.Text.StartsWith("Ошибка импорта"), "watch layout protected");
+                    File.WriteAllText(csv,header + row);
+                    again.PollSourceIfChanged();
+                    again.PollSourceIfChanged();
+                    Require(again.lastSourceBytes != null, "watch recovered");
+                    again.StopWatch();
+                    Require(!File.Exists(temp + ".watch"), "forget watch");
+                }
                 File.WriteAllText(csv, header + "2;12.12.2026;B;Cu;2\r\n1;;;;\r\n");
                 test.PollSourceIfChanged();
                 test.PollSourceIfChanged();
@@ -69,7 +86,7 @@ internal sealed partial class DemoWindow
         }
         finally
         {
-            foreach (string name in new[] {temp, temp + ".bak", temp + ".lock", csv})
+            foreach (string name in new[] {temp, temp + ".bak", temp + ".lock", temp + ".watch", csv})
                 if (File.Exists(name)) File.Delete(name);
         }
         Console.WriteLine("Passed launcher binding, clipboard, ID-only, underflow and watcher regression checks.");
@@ -99,6 +116,20 @@ internal sealed partial class DemoWindow
                 "102;01.04.2026;9:11:47;B;Pb;0,125;мг/л;;;;;Абсорбция;Контроль;Пример\r\n";
             Require(MirrorSource.Import(data, csv) == 2, "journal fixture");
             data.Save();
+            const string pairs = "FreeMeasure_ID;Ord;Conc\r\n101;2;3\r\n102;1;8\r\n101;1;1";
+            var report = ReadSeriesReport(ExportTable.FromText(pairs),data.SourceRows.Values);
+            int first = data.SourceRows.Values.Single(r => ExternalId(r) == "101").Id;
+            Require(report.Count == 2 && report[first].SequenceEqual(new[] {1d,3d}),"series report by ID");
+            const string dated = "Дата;Время;Название;Элемент;N;Концентрация\r\n02.04.2026;9:11:47;A;Pb;1;0,2";
+            Require(ReadSeriesReport(ExportTable.FromText(dated),data.SourceRows.Values)[first][0] == 0.2,"series by date");
+            foreach (var invalid in new[]{ pairs.Replace("101;2","101;3"), pairs.Replace("101;2","101;1"),
+                pairs.Replace("102;1","999;1"), dated.Replace("Pb","Fe") })
+            {
+                bool blocked = false;
+                try { ReadSeriesReport(ExportTable.FromText(invalid),data.SourceRows.Values); }
+                catch(FormatException) { blocked = true; }
+                Require(blocked, "invalid series report");
+            }
             int id;
             using (var test = new DemoWindow(temp, data, true, "ПРОВЕРКА"))
             {
@@ -122,6 +153,7 @@ internal sealed partial class DemoWindow
                 Require(Math.Abs((double)calculated.Get("Conc") - 0.09983333333333333) < 1e-14 &&
                     Math.Abs((double)calculated.Get("SKO") - 0.004050102879351752) < 1e-14 &&
                     Math.Abs((double)calculated.Get("RSKO") - 4.056864319884894) < 1e-11, "parallel mean and sample SD/RSD");
+                Require(DiffersAtFourPlaces(original,calculated) && !DiffersAtFourPlaces(calculated,calculated), "series comparison");
                 var clipboard = (string)journal.GetClipboardContent().GetData(DataFormats.UnicodeText);
                 Require(Equals(MirrorSource.Parse(clipboard).Single().Get("Replicates"), calculated.Get("Replicates")),
                     "copy parallel results");

@@ -64,6 +64,11 @@ internal static class JournalMath
     internal static Measurement Series(Measurement row, double[] values)
     {
         row = row.WithValue("Replicates", Encode(values)).WithValue("ManualResult", null);
+        return Prepare(Summary(row,values));
+    }
+
+    internal static Measurement Summary(Measurement row, double[] values)
+    {
         double? mean = null, deviation = null, relative = null;
         if (values.Length != 0)
         {
@@ -85,7 +90,7 @@ internal static class JournalMath
                 if (m != 0) relative = Finite(100 * s / Math.Abs(m));
             }
         }
-        return Prepare(row.WithValue("Conc", mean).WithValue("SKO", deviation).WithValue("RSKO", relative));
+        return row.WithValue("Conc", mean).WithValue("SKO", deviation).WithValue("RSKO", relative);
     }
 
     internal static Measurement RememberSample(Measurement row)

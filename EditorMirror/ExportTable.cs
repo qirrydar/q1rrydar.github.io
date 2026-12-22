@@ -108,6 +108,38 @@ internal sealed class ExportMap
     internal readonly int Header;
     internal readonly string[] Fields;
 
+    internal void WriteLayout(BinaryWriter writer)
+    {
+        if (Header < 0) throw new InvalidOperationException("Для наблюдения нужны заголовки.");
+        writer.Write(Sheet ?? "");
+        writer.Write(date1904);
+        writer.Write(Header);
+        writer.Write(Fields.Length);
+        for (int i = 0; i < Fields.Length; i++)
+        {
+            writer.Write(original[i]);
+            writer.Write(Fields[i] ?? "");
+        }
+    }
+
+    internal ExportMap(BinaryReader reader)
+    {
+        string sheet = reader.ReadString();
+        Sheet = sheet == "" ? null : sheet;
+        date1904 = reader.ReadBoolean();
+        Header = reader.ReadInt32();
+        int n = reader.ReadInt32();
+        if (Header < 0 || Header >= 50000 || n < 4 || n > 256)
+            throw new InvalidDataException("Проверьте настройку наблюдения.");
+        Fields = new string[n];
+        original = new string[n];
+        for (int i = 0; i < n; i++)
+        {
+            original[i] = reader.ReadString();
+            Fields[i] = reader.ReadString();
+        }
+    }
+
     internal ExportMap(ExportTable table, int header)
     {
         Header = header;

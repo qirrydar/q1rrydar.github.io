@@ -138,9 +138,16 @@ internal sealed partial class DemoWindow
             string samplePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SAMPLE.csv");
             if (File.Exists(samplePath))
             {
+                string seriesPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SAMPLE-SERIES.csv");
                 var demo = ExportTable.Open(samplePath, ExportTable.Snapshot(samplePath), null, null);
                 string[] mapped;
                 var examples = new ExportMap(demo, 0).Parse(demo, out mapped);
+                if (File.Exists(seriesPath))
+                {
+                    var records = examples.Select((r,index) => new Measurement(index+1,r.CopyFields())).ToArray();
+                    var groups = ReadSeriesReport(ExportTable.Open(seriesPath,ExportTable.Snapshot(seriesPath),null,null),records);
+                    Require(groups.Count == 2 && groups[2].SequenceEqual(new[]{3.7,3.75,3.8}), "packaged report");
+                }
                 Require(examples.Count == 2 && ExternalId(examples[0]) == "900001" &&
                     (double)examples[0].Get("RSKO") == 2.5 &&
                     JournalMath.Decode((string)examples[0].Get("Replicates")).Length == 3, "packaged sample");

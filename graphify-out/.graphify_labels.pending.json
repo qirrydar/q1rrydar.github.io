@@ -5,7 +5,7 @@
   "3": "system",
   "4": "ParadoxCopy",
   "5": "КВАНТ-2А — исследование дежурной таблицы",
-  "6": "ExcelExport.Read",
+  "6": "DemoWindow.DemoWindow",
   "7": "read_copy.py",
   "8": "TableIndicator",
   "9": "DemoTableFile",
@@ -17,12 +17,11 @@
   "15": "Как КВАНТ-2А открывает дежурную таблицу",
   "16": "PrepareNet40.ps1",
   "17": "ExcelExport.Read",
-  "18": "MeasurementGrid.GetClipboardContent",
-  "19": "KvantLaunch",
+  "18": "DemoWindow.DisplayValue",
   "20": "Measurement",
   "21": "DemoWindow.BuildJournal",
   "22": "DemoWindow.LoadDetails",
   "23": "DemoWindow.SelectedIds",
-  "24": "DemoWindow.CheckWorkflow",
-  "25": "DemoWindow.Run"
+  "24": "DemoWindow.CheckExcel",
+  "25": "DemoWindow.BuildJournal"
 }

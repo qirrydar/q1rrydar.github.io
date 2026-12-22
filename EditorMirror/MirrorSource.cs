@@ -151,7 +151,7 @@ internal static class MirrorSource
         }
     }
 
-    private static object ParseDate(string date, string time)
+    internal static object ParseDate(string date, string time)
     {
         date = date.Trim();
         time = time.Trim();

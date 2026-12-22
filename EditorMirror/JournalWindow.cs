@@ -153,6 +153,17 @@ internal sealed partial class DemoWindow
         toggle("КВАНТ и импорт", sources);
         toggle("Правка, копии и журнал", actions);
         toggle("Сравнение с источником", modes);
+        var report = new ToolStripMenuItem("Загрузить серии для нескольких проб");
+        report.DropDownItems.Add("Из файла…", null, delegate { Run(() => LoadSeriesReport(0)); });
+        report.DropDownItems.Add("С активного листа Excel", null, delegate { Run(() => LoadSeriesReport(1)); });
+        report.DropDownItems.Add("Из буфера обмена", null, delegate { Run(() => LoadSeriesReport(2)); });
+        menu.Items.Add(report);
+        menu.Items.Add("Сверить итоги с серией…", null, delegate { Run(CompareSeries); });
+        var sync = new ToolStripMenuItem("Автообновление");
+        sync.DropDownItems.Add("Следить за файлом…", null, delegate { Run(() => ChooseSource(true)); });
+        sync.DropDownItems.Add("Запомнить для следующих запусков", null, delegate { Run(RememberWatch); });
+        sync.DropDownItems.Add("Остановить и забыть файл", null, delegate { Run(StopWatch); });
+        menu.Items.Add(sync);
         menu.Items.Add("Сбросить фильтры", null, delegate { Run(ResetFilters); });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Мои правки", null, delegate { SetView(false); });
@@ -233,8 +244,10 @@ internal sealed partial class DemoWindow
         series.ContextMenuStrip = new ContextMenuStrip();
         series.ContextMenuStrip.Items.Add("Вставить серию     Ctrl+V", null, delegate { Run(PasteSeries); });
         series.ContextMenuStrip.Items.Add("Удалить выбранные     Del", null, delegate { Run(RemoveReplicates); });
+        series.ContextMenuStrip.Items.Add("Сверить итоги с серией…", null, delegate { Run(CompareSeries); });
         series.ContextMenuStrip.Items.Add("Пересчитать по серии", null, delegate { Run(Recalculate); });
         series.ContextMenuStrip.Items.Add("Скопировать значения", null, delegate { Run(CopySeries); });
+        series.ContextMenuStrip.Items.Add("Отчёт для нескольких проб…", null, delegate { Run(() => LoadSeriesReport(0)); });
         var bold = new Font(Font, FontStyle.Bold);
         seriesTitle.Font = blanks.Font = prep.Font = bold;
         markBlank.Font = attachBlank.Font = blankList.Font = prepare.Font = Font;
