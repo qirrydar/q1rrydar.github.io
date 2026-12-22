@@ -200,7 +200,7 @@ internal static class MirrorSource
         if (!Equals(current.Get(field), old.Get(field))) return true;
         if ((field == "ProbaConc" || field == "ProbaRazm") && current.Get("SampleStored") != null) return true;
         // A recalculated number can equal the previous source by coincidence.
-        if (field == "Replicates" || field == "Conc" || field == "SKO" || field == "RSKO" ||
+        if (field == "ReplicateNumbers" || field == "Replicates" || field == "Conc" || field == "SKO" || field == "RSKO" ||
             field == "ProbaConc" || field == "ProbaRazm")
             return current.Get("ManualResult") != null || !Equals(current.Get("Replicates"), old.Get("Replicates"));
         return false;
@@ -208,6 +208,9 @@ internal static class MirrorSource
 
     internal static IEnumerable<string> RowFields(Measurement row, string[] supplied)
     {
+        // A replacement series without explicit numbering must not inherit gaps from a previous import.
+        if (supplied.Contains("Replicates") && !supplied.Contains("ReplicateNumbers"))
+            supplied = supplied.Concat(new[] { "ReplicateNumbers" }).ToArray();
         // A series may supply deviation values even when the file has no deviation columns.
         return row.Get("Replicates") == null ? supplied : supplied.Union(new[] { "SKO", "RSKO" });
     }

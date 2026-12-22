@@ -18,6 +18,7 @@ internal sealed class ExportLine
 
 internal sealed class ExportTable
 {
+    internal KvantBridge.SeriesReader Series;
     internal string Sheet;
     internal bool Date1904;
     internal readonly List<ExportLine> Rows = new List<ExportLine>();
@@ -167,7 +168,9 @@ internal sealed class ExportMap
         if (table.Sheet != Sheet || table.Date1904 != date1904 || table.Rows.Count <= Header + 1 ||
             (Header >= 0 && !table.Rows[Header].Cells.SequenceEqual(original)))
             throw new FormatException("Изменились заголовки или лист пуст. Повторно выберите выгрузку.");
-        return MirrorSource.ParseData(Fields, Data(table), out supplied);
+        var rows = MirrorSource.ParseData(Fields, Data(table), out supplied);
+        if (table.Series != null) table.Series.Attach(rows,ref supplied);
+        return rows;
     }
 
     private IEnumerable<ExportLine> Data(ExportTable table)

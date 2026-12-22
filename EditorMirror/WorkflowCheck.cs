@@ -104,6 +104,46 @@ internal sealed partial class DemoWindow
         Application.DoEvents();
     }
 
+    private static void CheckCapturedSeries()
+    {
+        const string text = "Дата;Время;Название;Элемент;С в образце;Размерность;СКО;ОСКО, %\r\n" +
+            "01.01.2026;9:05:01;A;Cu;2;мг/л;1,41;70,5";
+        var table = ExportTable.FromText(text);
+        var map = new ExportMap(table,0);
+        string[] fields;
+        var old = map.Parse(table,out fields).Single();
+        var reader = table.Series = new KvantBridge.SeriesReader();
+        var stamp = new DateTime(2026,1,1,9,5,1);
+        reader.Record(stamp,2,new[] {1d,3d},new[] {2,3});
+        var row = map.Parse(table,out fields).Single();
+        Require(row.Get(MirrorSource.SourceKey).Equals(old.Get(MirrorSource.SourceKey)) &&
+            fields.Contains("Replicates") && fields.Contains("ReplicateNumbers") &&
+            (string)row.Get("Replicates") == "1;3" && (string)row.Get("ReplicateNumbers") == "2;3" &&
+            (double)row.Get("RSKO") == 70.5 && (double)row.Get("SKO") == 1.41, "attach original series without recalculation");
+        var edited = JournalMath.Series(old,new[] {2d,2d});
+        Require(MirrorSource.KeepLocal(old,edited,"Replicates") && MirrorSource.KeepLocal(old,edited,"ReplicateNumbers") &&
+            !MirrorSource.KeepLocal(old,old,"Replicates"), "protect manual series on upgrade");
+        using (var cell = new Bitmap(8,12))
+        {
+            cell.SetPixel(2,2,Color.Black);
+            cell.SetPixel(2,4,Color.Black);
+            foreach (Action invalid in new Action[] {
+                () => reader.Record(stamp,3,new[] {1d,3d},new[] {1,2}),
+                () => reader.Record(stamp,2,new[] {1d,3d},new[] {2,2}),
+                () => reader.Attach(new Measurement[0],ref fields),
+                () => reader.Attach(new[] {old.WithValue("DT",stamp.AddSeconds(1))},ref fields),
+                () => reader.Attach(new[] {old.WithValue("Conc",3d)},ref fields),
+                () => KvantBridge.ReadNumberCell(cell,0,8,0,12)
+            })
+            {
+                bool blocked = false;
+                try { invalid(); } catch (FormatException) { blocked = true; }
+                Require(blocked, "reject ambiguous series or unreadable digit");
+            }
+        }
+        Require(reader.Count == 1 && reader.Measurements == 2, "rejected series not stored");
+    }
+
     private static void CheckJournalEditing()
     {
         string temp = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".kvantdemo");
@@ -229,6 +269,7 @@ internal sealed partial class DemoWindow
     private void CheckWorkflow()
     {
         CheckRegression();
+        CheckCapturedSeries();
         CheckJournalEditing();
         CheckJournalOutput();
         var client = Controls.OfType<ToolStrip>().SelectMany(s => s.Items.OfType<ToolStripSplitButton>())

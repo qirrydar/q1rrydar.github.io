@@ -29,6 +29,8 @@ internal sealed partial class DemoWindow
                 throw new InvalidOperationException("КВАНТ не передал СКО. Включите «Вид» → «абс. СКО» и повторите. Таблица не изменена.");
         }
         var comparison = ImportPreview.Compare(file, rows, fields, map.Fields.Contains("ID"));
+        if (table.Series != null) comparison = "Параллельных определений — " + table.Series.Measurements +
+            " · Строк с сериями — " + table.Series.Count + Environment.NewLine + comparison;
         var warning = map.Fields.Contains("ID") ? "" :
             "\nКВАНТ не передал ID. Изменённые записи могут добавиться как новые.";
         if (!map.Fields.Contains("Time")) warning += "\nВремя отсутствует. Для точных дат включите «Вид» → «Время».";
@@ -37,6 +39,7 @@ internal sealed partial class DemoWindow
             MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         SetSource(null);
         ApplyExport(rows, fields, "КВАНТ · Excel");
+        if (table.Series != null) sourceStatus.Text = "Получено определений — " + table.Series.Measurements;
         SetView(true);
     }
 
@@ -44,6 +47,7 @@ internal sealed partial class DemoWindow
     {
         using (var dialog = new Form { Text = "Получить из КВАНТ", StartPosition = FormStartPosition.CenterParent,
             ClientSize = new Size(480, 150), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
+        using (var worker = new System.ComponentModel.BackgroundWorker { WorkerReportsProgress = true, WorkerSupportsCancellation = true })
         using (var poll = new Timer { Interval = 850 })
         {
             var label = new Label { Left = 16, Top = 14, Width = 444, Height = 62,
@@ -56,16 +60,42 @@ internal sealed partial class DemoWindow
             Exception failure = null, lastReadError = null;
             var clock = new Stopwatch();
             System.Collections.Generic.HashSet<int> previous = null;
-            dialog.Shown += delegate {
+            var seriesReader = allDates ? new KvantBridge.SeriesReader() : null;
+            worker.DoWork += delegate(object sender,System.ComponentModel.DoWorkEventArgs e) {
                 try
                 {
-                    previous = KvantBridge.Start(allDates);
-                    label.Text = "Ожидаю новую книгу Excel. В КВАНТ останутся выделены образцы текущей выборки. Отмена остановит ожидание.";
-                    clock.Start();
-                    poll.Start();
+                    e.Result = KvantBridge.Start(allDates,seriesReader,delegate(int current,int total) {
+                        if (worker.CancellationPending) throw new OperationCanceledException();
+                        if (current > 0) worker.ReportProgress(100*current/total,
+                            "Читаю параллельные определения · Строка " + current + " из " + total +
+                            "\nНе переключайте строки и не сворачивайте КВАНТ.");
+                    });
                 }
-                catch (Exception ex) { failure = ex; dialog.Close(); }
+                catch (OperationCanceledException) { e.Cancel = true; }
             };
+            worker.ProgressChanged += delegate(object sender,System.ComponentModel.ProgressChangedEventArgs e) {
+                if (worker.CancellationPending) return;
+                bar.Style = ProgressBarStyle.Continuous;
+                bar.Value = e.ProgressPercentage;
+                label.Text = (string)e.UserState;
+            };
+            worker.RunWorkerCompleted += delegate(object sender,System.ComponentModel.RunWorkerCompletedEventArgs e) {
+                if (!cancel.Enabled || e.Cancelled) { dialog.Close(); return; }
+                if (e.Error != null) { failure = e.Error; dialog.Close(); return; }
+                previous = (System.Collections.Generic.HashSet<int>)e.Result;
+                bar.Style = ProgressBarStyle.Marquee;
+                label.Text = "Ожидаю новую книгу Excel. Отмена остановит ожидание.";
+                clock.Start();
+                poll.Start();
+            };
+            dialog.FormClosing += delegate(object sender,FormClosingEventArgs e) {
+                if (!worker.IsBusy) return;
+                e.Cancel = true;
+                cancel.Enabled = false;
+                label.Text = "Останавливаю чтение…";
+                worker.CancelAsync();
+            };
+            dialog.Shown += delegate { worker.RunWorkerAsync(); };
             poll.Tick += delegate {
                 poll.Stop();
                 try
@@ -73,6 +103,7 @@ internal sealed partial class DemoWindow
                     var sheet = KvantBridge.NewSheet(previous);
                     if (KvantBridge.Stable(last, sheet))
                     {
+                        last.Series = seriesReader;
                         dialog.DialogResult = DialogResult.OK;
                         return;
                     }

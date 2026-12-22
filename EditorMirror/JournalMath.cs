@@ -63,7 +63,9 @@ internal static class JournalMath
     // Sample standard deviation (n - 1). Scale first to avoid squaring huge or tiny concentrations.
     internal static Measurement Series(Measurement row, double[] values)
     {
-        row = row.WithValue("Replicates", Encode(values)).WithValue("ManualResult", null);
+        string encoded = Encode(values);
+        if (!Equals(row.Get("Replicates"),encoded)) row = row.WithValue("ReplicateNumbers",null);
+        row = row.WithValue("Replicates", encoded).WithValue("ManualResult", null);
         return Prepare(Summary(row,values));
     }
 

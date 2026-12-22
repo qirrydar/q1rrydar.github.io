@@ -52,7 +52,7 @@ namespace Kvant.Editor
         }
 
         private static readonly HashSet<string> Optional = new HashSet<string> {
-            "Method", "Procedure", "Calibration", "Replicates", "RSKO", "Amount", "Volume",
+            "Method", "Procedure", "Calibration", "ReplicateNumbers", "Replicates", "RSKO", "Amount", "Volume",
             "Dilution", "AmountUnit", "IsBlank", "BlankName", "BlankConc", "ManualResult",
             "SampleStored", "StoredConc", "StoredUnit"
         };

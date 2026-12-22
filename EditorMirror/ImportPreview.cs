@@ -159,7 +159,7 @@ internal sealed class ImportPreview : Form
             }
             if (differs) updated++;
         }
-        Func<string, string> label = key => Labels[Array.IndexOf(Keys, key)].TrimEnd(' ', '*');
+        Func<string, string> label = key => key == "ReplicateNumbers" ? "Номера определений" : Labels[Array.IndexOf(Keys, key)].TrimEnd(' ', '*');
         var lines = new List<string> {
             "Строк в выгрузке — " + Records.Count,
             hasId ? "Все ID заполнены и уникальны в этом файле." :

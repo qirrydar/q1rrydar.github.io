@@ -7,8 +7,8 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.16.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.16.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.17.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.17.0.0")]
 
 internal static class Program
 {
@@ -254,7 +254,7 @@ internal sealed partial class DemoWindow : Form
         {
             AddClientButton(sourceActions);
             var fetch = new ToolStripSplitButton("Получить всё из КВАНТ") {
-                ToolTipText = "Включить столбцы измерений, снять фильтры, выделить все образцы и вызвать экспорт Excel"
+                ToolTipText = "Снять фильтры, прочитать параллельные определения и получить итоги через Excel"
             };
             fetch.ButtonClick += delegate { Run(() => FetchKvant(true)); };
             fetch.DropDownItems.Add("Только текущая выборка", null, delegate { Run(() => FetchKvant(false)); });
@@ -314,7 +314,7 @@ internal sealed partial class DemoWindow : Form
         localButton.Checked = !source;
         grid.ReadOnly = source;
         grid.Columns["Origin"].ReadOnly = grid.Columns["State"].ReadOnly = true;
-        Text = "Дежурная таблица · KvantMirror 0.16" + (workspace.Length == 0 ? "" : " · " + workspace) +
+        Text = "Дежурная таблица · KvantMirror 0.17" + (workspace.Length == 0 ? "" : " · " + workspace) +
             (source ? " · Исходные значения · Только чтение" : " · Мои правки");
         foreach (ToolStripItem item in actions.Items)
             item.Enabled = !source || item.Text == "Копировать строки" || item.Text == "Сохранить" || item.Text == "Журнал" || item.Text == "Копии";

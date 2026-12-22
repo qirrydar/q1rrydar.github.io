@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading;
 
 // Drives the visible export commands of the Russian Delphi client. No global input or database writes.
-internal static class KvantBridge
+internal static partial class KvantBridge
 {
     private delegate bool Visitor(IntPtr w, IntPtr param);
     [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor visitor, IntPtr param);
@@ -275,7 +275,7 @@ internal static class KvantBridge
         }
     }
 
-    internal static HashSet<int> Start(bool allDates = false)
+    internal static HashSet<int> Start(bool allDates, SeriesReader reader, Action<int,int> progress)
     {
         if (allDates && Windows("TTFreeMeasureForm", IntPtr.Zero).Count == 0) OpenJournal();
         var forms = Windows("TTFreeMeasureForm", IntPtr.Zero).Where(IsJournal).ToArray();
@@ -291,6 +291,8 @@ internal static class KvantBridge
         ShowColumns(bars[0], pid);
         if (allDates) AllDates(bars[0], pid);
         if (!IsJournal(form)) throw new InvalidOperationException("Закройте диалоговые окна КВАНТ.");
+        if (reader != null) reader.Capture(form,grids[0],progress);
+        progress(0,0);
         SelectRows(grids[0], pid);
         if (!IsJournal(form) || Pid(bars[0]) != pid || !KnownToolbar(bars[0]))
             throw new InvalidOperationException("Окно КВАНТ изменилось. Экспорт остановлен.");

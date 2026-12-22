@@ -197,8 +197,9 @@ internal sealed partial class DemoWindow
             if (row != null)
             {
                 var values = JournalMath.Decode((string)row.Get("Replicates"));
-                for (int i = 0; i < values.Length; i++) series.Rows.Add(i + 1, FormatValue(values[i]));
-                if (canEdit) series.Rows.Add(values.Length + 1, "");
+                int[] numbers = SeriesNumbers(row,values.Length);
+                for (int i = 0; i < values.Length; i++) series.Rows.Add(numbers[i], FormatValue(values[i]));
+                if (canEdit) series.Rows.Add(numbers[values.Length], "");
                 if (series.Rows.Count != 0) series.CurrentCell = series.Rows[0].Cells[1];
             }
             ShowFactors(row);
@@ -206,12 +207,21 @@ internal sealed partial class DemoWindow
         finally { syncingDetails = false; }
     }
 
-    private void ApplySeries(double[] values, string reason)
+    private static int[] SeriesNumbers(Measurement row, int length)
+    {
+        string raw = (string)row.Get("ReplicateNumbers");
+        if (raw == null) return Enumerable.Range(1,length+1).ToArray();
+        var numbers = raw.Split(';').Select(Int32.Parse).ToArray();
+        if (numbers.Length != length) return Enumerable.Range(1,length+1).ToArray();
+        return numbers.Concat(new[] { numbers.Last()+1 }).ToArray();
+    }
+
+    private void ApplySeries(double[] values, string reason, string numbers = null)
     {
         RequireLocal();
         if (!detailId.HasValue || SelectedRecord() == null || SelectedRecord().Id != detailId.Value)
             throw new InvalidOperationException("Выберите строку в верхней таблице.");
-        file.Session.Transform(new[] { detailId.Value }, row => JournalMath.Series(row, values), reason);
+        file.Session.Transform(new[] { detailId.Value }, row => JournalMath.Series(row, values).WithValue("ReplicateNumbers",numbers), reason);
         UpdateLocalLine(grid.CurrentRow);
     }
 
@@ -232,7 +242,16 @@ internal sealed partial class DemoWindow
             if (next == values[e.RowIndex]) { e.ParsingApplied = true; return; }
             values[e.RowIndex] = next;
         }
-        ApplySeries(values.ToArray(), "Правка параллельного определения № " + (e.RowIndex + 1));
+        var before = file.Session.GetRow(detailId.Value);
+        string numbers = (string)before.Get("ReplicateNumbers");
+        if (numbers != null)
+        {
+            var ids = numbers.Split(';').ToList();
+            if (values.Count < ids.Count) ids.RemoveAt(e.RowIndex);
+            if (values.Count > ids.Count) ids.Add((Int32.Parse(ids.Last())+1).ToString());
+            numbers = ids.Count == 0 ? null : String.Join(";",ids);
+        }
+        ApplySeries(values.ToArray(), "Правка параллельного определения № " + series.Rows[e.RowIndex].Cells[0].Value,numbers);
         e.ParsingApplied = true;
     }
 
@@ -244,8 +263,12 @@ internal sealed partial class DemoWindow
         if (row == null) return;
         var values = JournalMath.Decode((string)row.Get("Replicates"));
         if (series.Rows.Count < values.Length + 1) series.Rows.Add(values.Length + 1, "");
+        var numbers = SeriesNumbers(row,values.Length);
         for (int i = 0; i < series.Rows.Count; i++)
+        {
+            if (i < numbers.Length) series.Rows[i].Cells[0].Value = numbers[i];
             series.Rows[i].Cells[1].Value = i < values.Length ? FormatValue(values[i]) : "";
+        }
         if (series.Rows.Count > values.Length + 1 && IsHandleCreated)
             BeginInvoke(new MethodInvoker(delegate { if (!IsDisposed) LoadDetails(); }));
     }
@@ -254,7 +277,7 @@ internal sealed partial class DemoWindow
     {
         var row = SelectedRecord();
         if (row == null || row.Get("Replicates") == null) throw new InvalidOperationException("Сначала введите серию.");
-        ApplySeries(JournalMath.Decode((string)row.Get("Replicates")), "Пересчёт по параллельным определениям");
+        ApplySeries(JournalMath.Decode((string)row.Get("Replicates")), "Пересчёт по параллельным определениям",(string)row.Get("ReplicateNumbers"));
         LoadDetails();
     }
 
@@ -286,7 +309,10 @@ internal sealed partial class DemoWindow
         var values = JournalMath.Decode((string)row.Get("Replicates"));
         var indices = series.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Index).ToArray();
         if (!indices.Any(i => i < values.Length)) return;
-        ApplySeries(values.Where((v,i) => !indices.Contains(i)).ToArray(), "Удаление параллельных определений");
+        var remaining = Enumerable.Range(0,values.Length).Except(indices).ToArray();
+        var numbers = SeriesNumbers(row,values.Length);
+        ApplySeries(remaining.Select(i => values[i]).ToArray(), "Удаление параллельных определений",
+            remaining.Length == 0 || row.Get("ReplicateNumbers") == null ? null : String.Join(";",remaining.Select(i => numbers[i])));
         LoadDetails();
     }
 
