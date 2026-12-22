@@ -40,22 +40,29 @@ namespace Kvant.Editor
 
         public Measurement WithValue(string field, object value)
         {
-            if (!fields.ContainsKey(field))
+            if (!fields.ContainsKey(field) && !Optional.Contains(field))
                 throw new ArgumentException("Field is not present in the row.", "field");
             ValidateValue(field, value);
-            if (SameValue(fields[field], value)) return this;
+            if (SameValue(Get(field), value)) return this;
 
             var updated = CopyFields();
-            updated[field] = value;
+            if (value == null && Optional.Contains(field)) updated.Remove(field);
+            else updated[field] = value;
             return new Measurement(Id, updated);
         }
+
+        private static readonly HashSet<string> Optional = new HashSet<string> {
+            "Method", "Procedure", "Calibration", "Replicates", "RSKO", "Amount", "Volume",
+            "Dilution", "AmountUnit", "IsBlank", "BlankName", "BlankConc", "ManualResult",
+            "SampleStored", "StoredConc", "StoredUnit"
+        };
 
         internal bool HasSameValues(Measurement other)
         {
             return ReferenceEquals(this, other) ||
-                (other != null && Id == other.Id && fields.Count == other.fields.Count &&
-                 fields.All(pair => other.fields.ContainsKey(pair.Key) &&
-                     SameValue(pair.Value, other.fields[pair.Key])));
+                (other != null && Id == other.Id &&
+                 fields.All(pair => SameValue(pair.Value, other.Get(pair.Key))) &&
+                 other.fields.All(pair => pair.Value == null || fields.ContainsKey(pair.Key)));
         }
 
         private static bool SameValue(object left, object right)

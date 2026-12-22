@@ -31,13 +31,13 @@ internal sealed partial class DemoWindow
             if (String.IsNullOrWhiteSpace(prompt.Value)) throw new FormatException("Укажите название образца.");
             int id = checked(Math.Min(0, file.Session.View().Select(r => r.Id)
                 .Concat(file.History().SelectMany(a => a.Changes).Select(c => c.Id)).DefaultIfEmpty().Min()) - 1);
-            var fields = Fields.ToDictionary(field => field, field => (object)null);
+            var fields = Fields.Where(field => field != "Time").ToDictionary(field => field, field => (object)null);
             fields["Name"] = prompt.Value;
             file.Session.Add(new Measurement(id, fields), prompt.Reason);
             ResetFilters();
             var row = grid.Rows.Cast<DataGridViewRow>().First(r => (int)r.Cells[0].Value == id);
             grid.ClearSelection();
-            grid.CurrentCell = row.Cells["DT"];
+            grid.CurrentCell = row.Cells[FirstJournalColumn];
             row.Selected = true;
         }
     }
@@ -111,12 +111,16 @@ internal sealed partial class DemoWindow
                 var id = ExternalId(row);
                 string label = id == "" ? "Лок. № " + row.Id : "ID " + id;
                 string prefix = change.Before == null ? "Добавление · " : change.After == null ? "Удаление · " : "";
-                for (int i = 0; i < Fields.Length; i++)
+                for (int i = 0; i < Fields.Length + DetailFields.Length; i++)
                 {
-                    object before = change.Before == null ? null : change.Before.Get(Fields[i]);
-                    object after = change.After == null ? null : change.After.Get(Fields[i]);
-                    if (!Equals(before, after) || (prefix != "" && Fields[i] == "Name"))
-                        yield return new[] { time, label, prefix + Titles[i], FormatValue(before), FormatValue(after), entry.Reason };
+                    string field = i < Fields.Length ? Fields[i] : DetailFields[i - Fields.Length];
+                    string title = i < Fields.Length ? Titles[i] : DetailTitles[i - Fields.Length];
+                    if (field == "Razm") title += " образца";
+                    if (field == "ProbaRazm") title += " пробы";
+                    object before = change.Before == null ? null : FieldValue(change.Before, field);
+                    object after = change.After == null ? null : FieldValue(change.After, field);
+                    if (!Equals(before, after) || (prefix != "" && field == "Name"))
+                        yield return new[] { time, label, prefix + title, FormatValue(before), FormatValue(after), entry.Reason };
                 }
             }
         }

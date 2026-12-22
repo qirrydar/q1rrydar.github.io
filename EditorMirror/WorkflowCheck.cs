@@ -75,9 +75,130 @@ internal sealed partial class DemoWindow
         Console.WriteLine("Passed launcher binding, clipboard, ID-only, underflow and watcher regression checks.");
     }
 
+    private static void JournalInput(DataGridView table, int line, int column, string text, bool invalid = false)
+    {
+        table.Focus();
+        table.CurrentCell = table.Rows[line].Cells[column];
+        Require(table.BeginEdit(true), "begin " + table.Columns[column].Name);
+        ((TextBox)table.EditingControl).Text = text;
+        bool accepted = table.EndEdit();
+        if (invalid) table.CancelEdit();
+        else Require(accepted, "commit " + table.Columns[column].Name);
+        Application.DoEvents();
+    }
+
+    private static void CheckJournalEditing()
+    {
+        string temp = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".kvantdemo");
+        try
+        {
+            var data = DemoTableFile.Create(temp, new Measurement[0]);
+            const string headers = "Дата;Время;Название;Элемент;С в образце;Размерность;СКО;ОСКО, %;С в пробе;Размерность;Метод;Методика;Калибровка";
+            string csv = "ID;" + headers + "\r\n" +
+                "101;02.04.2026;9:11:47;A;Pb;0,0998;мг/л;0,004;4,0255;;;Абсорбция;Контроль;Пример\r\n" +
+                "102;01.04.2026;9:11:47;B;Pb;0,125;мг/л;;;;;Абсорбция;Контроль;Пример\r\n";
+            Require(MirrorSource.Import(data, csv) == 2, "journal fixture");
+            data.Save();
+            int id;
+            using (var test = new DemoWindow(temp, data, true, "ПРОВЕРКА"))
+            {
+                test.RunningCheck = true;
+                test.Show();
+                Application.DoEvents();
+                var journal = test.grid;
+                var columns = journal.Columns.Cast<DataGridViewColumn>().Where(c => c.Visible).OrderBy(c => c.DisplayIndex).ToArray();
+                Require(columns.Select(c => c.HeaderText).SequenceEqual(headers.Split(';')) &&
+                    columns.All(c => !c.ReadOnly), "13 editable journal columns");
+                id = (int)journal.Rows[0].Cells[0].Value;
+                var original = data.SourceRows[id];
+                var other = data.SourceRows.Values.Single(r => r.Id != id);
+                JournalInput(journal, 0, journal.Columns["DT"].Index, "03.04.2026");
+                Require(test.SelectedRecord().Timestamp == new DateTime(2026, 4, 3, 9, 11, 47), "date preserves time");
+                JournalInput(journal, 0, journal.Columns["Time"].Index, "8:45:16");
+                Require(test.SelectedRecord().Timestamp == new DateTime(2026, 4, 3, 8, 45, 16), "time preserves date");
+                foreach (string value in new[] { "0,0964", "0,0988", "0,1043" })
+                    JournalInput(test.series, test.series.Rows.Count - 1, 1, value);
+                var calculated = test.SelectedRecord();
+                Require(Math.Abs((double)calculated.Get("Conc") - 0.09983333333333333) < 1e-14 &&
+                    Math.Abs((double)calculated.Get("SKO") - 0.004050102879351752) < 1e-14 &&
+                    Math.Abs((double)calculated.Get("RSKO") - 4.056864319884894) < 1e-11, "parallel mean and sample SD/RSD");
+                var clipboard = (string)journal.GetClipboardContent().GetData(DataFormats.UnicodeText);
+                Require(Equals(MirrorSource.Parse(clipboard).Single().Get("Replicates"), calculated.Get("Replicates")),
+                    "copy parallel results");
+                JournalInput(test.series, 0, 1, "не число", true);
+                Require(calculated.HasSameValues(test.SelectedRecord()), "invalid replicate rejected");
+                JournalInput(journal, 0, journal.Columns["Conc"].Index, "не число", true);
+                Require(calculated.HasSameValues(test.SelectedRecord()), "invalid concentration rejected");
+                JournalInput(journal, 0, journal.Columns["Conc"].Index, "0,15");
+                var manual = test.SelectedRecord();
+                Require(Equals(manual.Get("ManualResult"), true) && Equals(manual.Get("Conc"), 0.15) &&
+                    Equals(manual.Get("Replicates"), calculated.Get("Replicates")), "manual result keeps series");
+                JournalInput(test.series, 0, 1, "0.09640");
+                Require(manual.HasSameValues(test.SelectedRecord()), "equivalent replicate keeps manual result");
+                test.Recalculate();
+                Require(calculated.HasSameValues(test.SelectedRecord()), "recalculate");
+                test.UndoLocal();
+                Require(manual.HasSameValues(data.Session.GetRow(id)), "undo recalculation");
+                test.UndoLocal();
+                Require(calculated.HasSameValues(data.Session.GetRow(id)) &&
+                    other.HasSameValues(data.Session.GetRow(other.Id)), "independent series per row");
+                test.SetView(true);
+                Require(journal.ReadOnly && test.series.ReadOnly && original.HasSameValues(test.SelectedRecord()),
+                    "read-only original");
+                test.SetView(false);
+                test.Save();
+                test.Close();
+                var reopened = DemoTableFile.Open(temp);
+                Require(calculated.HasSameValues(reopened.Session.GetRow(id)) && original.HasSameValues(reopened.SourceRows[id]),
+                    "journal values on disk");
+                var blank = other.WithValue("IsBlank", true).WithValue("Conc", 0.125);
+                var sample = original.WithValue("Conc", 1.125).WithValue("ProbaConc", 8.0);
+                Require(!Compatible(sample.WithValue("Element", "Fe"), blank) &&
+                    !Compatible(sample.WithValue("Razm", "мкг/л"), blank), "blank compatibility");
+                var corrected = AttachValue(sample, blank);
+                var overridden = test.EditCell(test.EditCell(corrected, "ProbaConc", "42"), "ProbaRazm", "мкг/л");
+                var reset = JournalMath.Prepare(overridden.WithValue("BlankConc", null));
+                Require(Equals(reset.Get("ProbaConc"), 42d) && Equals(reset.Get("ProbaRazm"), "мкг/л"),
+                    "retain manual sample fields when disabling a correction");
+                var prepared = JournalMath.Prepare(corrected.WithValue("Volume", 10d).WithValue("Amount", 5d)
+                    .WithValue("AmountUnit", "г").WithValue("Dilution", 3d));
+                Require(Equals(prepared.Get("ProbaConc"), 6d) && Equals(prepared.Get("ProbaRazm"), "мг/кг") &&
+                    Equals(JournalMath.Prepare(corrected.WithValue("BlankConc", null)).Get("ProbaConc"), 8d),
+                    "blank snapshot, preparation and original recovery");
+                var expected = new[] {0.0964, 0.0988, 0.1043};
+                string fromExcel = "1\t0,0964\r\n2\t0,0988\r\n3\t0,1043\r\n";
+                Require(JournalMath.ClipboardValues(fromExcel).SequenceEqual(expected) &&
+                    JournalMath.ClipboardValues("N\tКонцентрация\r\n" + fromExcel).SequenceEqual(expected) &&
+                    JournalMath.ClipboardValues("Концентрация\n0,0964\n0,0988\n0,1043\n").SequenceEqual(expected),
+                    "exclude ordinals from pasted determinations");
+                foreach (string invalid in new[] {"1\t2", "1\t2\n3\t4", "1\t2\t3\n2\t3\t4", "1\t2\n2\t"})
+                {
+                    bool blocked = false;
+                    try { JournalMath.ClipboardValues(invalid); }
+                    catch (FormatException) { blocked = true; }
+                    Require(blocked, "reject ambiguous clipboard matrix");
+                }
+                var single = JournalMath.Series(original, new[] { 1.0 });
+                var zero = JournalMath.Series(original, new[] { -1.0, 1.0 });
+                var same = JournalMath.Series(original, new[] { 3.0, 3.0 });
+                Require(single.Get("SKO") == null && single.Get("RSKO") == null &&
+                    zero.Get("RSKO") == null && Math.Abs((double)zero.Get("SKO") - Math.Sqrt(2)) < 1e-14 &&
+                    Equals(same.Get("SKO"), 0.0) && Equals(same.Get("RSKO"), 0.0), "parallel boundary cases");
+            }
+            Console.WriteLine("Passed journal editing, series, validation, undo, original and persistence checks.");
+        }
+        finally
+        {
+            foreach (string name in new[] { temp, temp + ".bak", temp + ".lock" })
+                if (File.Exists(name)) File.Delete(name);
+        }
+    }
+
     private void CheckWorkflow()
     {
         CheckRegression();
+        CheckJournalEditing();
+        CheckJournalOutput();
         var client = Controls.OfType<ToolStrip>().SelectMany(s => s.Items.OfType<ToolStripSplitButton>())
             .Single(b => b.Text == "КВАНТ");
         Require(client.DropDownItems.Count == 2, "launch and import help");

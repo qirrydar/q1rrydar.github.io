@@ -7,9 +7,11 @@ using Kvant.Editor;
 
 internal sealed class ImportPreview : Form
 {
-    private static readonly string[] Keys = { "", "ID", "DT", "Time", "Name", "Element", "Conc", "Razm", "SKO", "RSKO", "ProbaConc", "ProbaRazm" };
+    private static readonly string[] Keys = { "", "ID", "DT", "Time", "Name", "Element", "Conc", "Razm", "SKO", "RSKO", "ProbaConc", "ProbaRazm",
+        "Method", "Procedure", "Calibration", "Replicates" };
     private static readonly string[] Labels = { "Пропустить", "ID записи", "Дата и время *", "Время отдельно", "Название *", "Элемент *",
-        "В образце *", "Ед. образца", "СКО", "ОСКО, %", "В пробе", "Ед. пробы" };
+        "В образце *", "Ед. образца", "СКО", "ОСКО, %", "В пробе", "Ед. пробы",
+        "Метод", "Методика", "Калибровка", "Параллельные определения" };
     private readonly DataGridView grid = new DataGridView { Dock = DockStyle.Fill, RowHeadersVisible = false,
         AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
         EditMode = DataGridViewEditMode.EditOnEnter, SelectionMode = DataGridViewSelectionMode.CellSelect,
@@ -145,13 +147,14 @@ internal sealed class ImportPreview : Form
                 continue;
             }
             if (!local.TryGetValue(old.Id, out current)) deleted++;
+            MirrorSource.CheckBlank(old, current, row, Supplied);
             bool differs = false;
-            foreach (string field in Supplied)
+            foreach (string field in MirrorSource.RowFields(row, Supplied))
             {
                 if (Equals(old.Get(field), row.Get(field))) continue;
                 differs = true;
                 changed.Add(field);
-                if (current != null && !Equals(old.Get(field), current.Get(field)) &&
+                if (current != null && MirrorSource.KeepLocal(old, current, field) &&
                     !Equals(current.Get(field), row.Get(field))) conflicts++;
             }
             if (differs) updated++;
@@ -160,7 +163,7 @@ internal sealed class ImportPreview : Form
         var lines = new List<string> {
             "Строк в выгрузке — " + Records.Count,
             hasId ? "Все ID заполнены и уникальны в этом файле." :
-                "Без ID. Совпадение определяется по значениям всей строки и числу повторов.",
+                "Без ID. Сверка по измерению и номеру повтора. Метод, методика, калибровка и серия не входят в ключ.",
             "Новых — " + added + ", с изменениями — " + updated + ", совпало — " + (Records.Count - added - updated),
             "Ранее загруженных строк вне выгрузки — " + (baseline.Count - Records.Count + added),
             "Локально удалённых среди загружаемых — " + deleted,
@@ -168,7 +171,9 @@ internal sealed class ImportPreview : Form
             "Выбранные поля — " + String.Join(", ", Supplied.Select(label))
         };
         if (changed.Count > 0) lines.Add("Изменения в полях — " + String.Join(", ", changed.Select(label)));
-        if (!Supplied.Contains("RSKO")) lines.Add("ОСКО не обновляется.");
+        if (Records.Any(r => r.Get("Replicates") != null))
+            lines.Add("Для строк с сериями пустые итоги вычисляются по параллельным определениям.");
+        else if (!Supplied.Contains("RSKO")) lines.Add("ОСКО не обновляется.");
         return String.Join(Environment.NewLine, lines);
     }
 

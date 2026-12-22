@@ -7,8 +7,8 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.14.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.14.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.15.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.15.0.0")]
 
 internal static class Program
 {
@@ -180,9 +180,9 @@ internal sealed partial class DemoWindow : Form
         this.file = file;
         this.mirror = mirror;
         Text = mirror ? "КВАНТ-2А · Таблица для правок" : "ДЕМО · КВАНТ-2А · Учебная таблица";
-        Width = Math.Min(mirror ? 1120 : 1080, Screen.PrimaryScreen.WorkingArea.Width);
-        Height = Math.Min(mirror ? 620 : 470, Screen.PrimaryScreen.WorkingArea.Height);
-        MinimumSize = new System.Drawing.Size(620, 300);
+        Width = Math.Min(mirror ? 910 : 1080, Screen.PrimaryScreen.WorkingArea.Width);
+        Height = Math.Min(mirror ? 836 : 470, Screen.PrimaryScreen.WorkingArea.Height);
+        MinimumSize = new System.Drawing.Size(620, mirror ? 510 : 300);
         StartPosition = FormStartPosition.CenterScreen;
 
         AddAction(actions, "Изменить", Edit);
@@ -226,8 +226,8 @@ internal sealed partial class DemoWindow : Form
         grid.Columns.Add("ID", "ID");
         if (mirror)
         {
-            Fields = Fields.Concat(new[] { "RSKO" }).ToArray();
-            Titles = Titles.Concat(new[] { "ОСКО, %" }).ToArray();
+            Fields = new[] { "DT", "Time", "Name", "Element", "Conc", "Razm", "SKO", "RSKO", "ProbaConc", "ProbaRazm", "Method", "Procedure", "Calibration" };
+            Titles = new[] { "Дата", "Время", "Название", "Элемент", "С в образце", "Размерность", "СКО", "ОСКО, %", "С в пробе", "Размерность", "Метод", "Методика", "Калибровка" };
         }
         for (int i = 0; i < Fields.Length; i++) grid.Columns.Add(Fields[i], Titles[i]);
         if (mirror)
@@ -235,33 +235,14 @@ internal sealed partial class DemoWindow : Form
             grid.Columns["ID"].Visible = false;
             grid.Columns.Add("Origin", "ID источника");
             grid.Columns.Add("State", "Состояние");
-            grid.Columns["DT"].MinimumWidth = 146;
-            grid.Columns["State"].MinimumWidth = 96;
-            grid.Columns["Origin"].MinimumWidth = 68;
-            grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-            grid.Columns["DT"].FillWeight = 155;
-            grid.Columns["Name"].FillWeight = 145;
-            grid.ColumnHeaderMouseClick += delegate(object sender, DataGridViewCellMouseEventArgs e)
-            {
-                if (e.ColumnIndex != grid.Columns["DT"].Index) return;
-                oldestFirst = !oldestFirst;
-                RefreshRows();
-            };
-            grid.Columns["Name"].MinimumWidth = 105;
-            grid.Columns["RSKO"].MinimumWidth = 66;
-            grid.Columns["Conc"].MinimumWidth = grid.Columns["ProbaConc"].MinimumWidth = 85;
-            foreach (string field in new[] { "Conc", "SKO", "RSKO", "ProbaConc" })
-                grid.Columns[field].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
-            grid.BackgroundColor = SystemColors.Window;
-            grid.GridColor = Color.FromArgb(213, 223, 231);
-            grid.RowTemplate.Height = Math.Max(24, grid.Font.Height + 9);
-            grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(243, 248, 251);
-            grid.Columns["RSKO"].DisplayIndex = grid.Columns["SKO"].DisplayIndex + 1;
+            grid.Columns["Origin"].Visible = grid.Columns["State"].Visible = false;
+            grid.Columns["Origin"].ReadOnly = grid.Columns["State"].ReadOnly = true;
+            ConfigureJournalGrid();
         }
         else ConfigureDemoGrid();
         foreach (DataGridViewColumn column in grid.Columns) column.SortMode = DataGridViewColumnSortMode.NotSortable;
         if (mirror) grid.Columns["DT"].SortMode = DataGridViewColumnSortMode.Programmatic;
-        grid.CellDoubleClick += delegate(object sender, DataGridViewCellEventArgs e)
+        if (!mirror) grid.CellDoubleClick += delegate(object sender, DataGridViewCellEventArgs e)
         {
             if (e.RowIndex >= 0 && e.ColumnIndex > 0 && e.ColumnIndex <= Fields.Length) Run(() => EditField(e.ColumnIndex - 1));
         };
@@ -295,7 +276,7 @@ internal sealed partial class DemoWindow : Form
             sourceActions.Items.Add(more);
             AddAction(sourceActions, "Остановить", () => SetSource(null));
             bottom.Items.Add(sourceStatus);
-            sourceStatus.Text = "Совместный запуск — КВАНТ ▾ → Создать ярлык";
+            sourceStatus.Text = "Импорт и ярлык — в меню «Вид»";
             sourceTimer.Tick += delegate { PollSourceIfChanged(); };
         }
         Controls.Add(grid);
@@ -316,25 +297,28 @@ internal sealed partial class DemoWindow : Form
             AddAction(modes, "Вернуть из источника", RevertSelection);
             AddAction(modes, "Сбросить фильтры", ResetFilters);
             Controls.Add(modes);
+            BuildJournal(modes, filters, sourceActions, bottom);
             SetView(false);
         }
-        if (!mirror) Controls.Add(new TableIndicator());
-        RefreshRows();
+        if (!mirror) { Controls.Add(new TableIndicator()); RefreshRows(); }
     }
 
     private void SetView(bool source)
     {
-        int[] selected = SelectedIds();
-        int column = grid.CurrentCell == null ? 1 : grid.CurrentCell.ColumnIndex;
+        if (!EndJournalEdit()) return;
+        var selected = new HashSet<int>(SelectedIds());
+        int column = grid.CurrentCell == null ? FirstJournalColumn : grid.CurrentCell.ColumnIndex;
         viewingSource = source;
         sourceButton.Checked = source;
         localButton.Checked = !source;
-        Text = "KvantMirror 0.14" + (workspace.Length == 0 ? "" : " · " + workspace) +
+        grid.ReadOnly = source;
+        grid.Columns["Origin"].ReadOnly = grid.Columns["State"].ReadOnly = true;
+        Text = "Дежурная таблица · KvantMirror 0.15" + (workspace.Length == 0 ? "" : " · " + workspace) +
             (source ? " · Исходные значения · Только чтение" : " · Мои правки");
         foreach (ToolStripItem item in actions.Items)
             item.Enabled = !source || item.Text == "Копировать строки" || item.Text == "Сохранить" || item.Text == "Журнал" || item.Text == "Копии";
         RefreshRows();
-        if (selected.Length == 0) return;
+        if (selected.Count == 0) return;
         var matches = grid.Rows.Cast<DataGridViewRow>().Where(row => selected.Contains((int)row.Cells[0].Value)).ToArray();
         grid.ClearSelection();
         if (matches.Length == 0) return;
@@ -521,7 +505,7 @@ internal sealed partial class DemoWindow : Form
 
     private void PollSourceIfChanged()
     {
-        if (!Enabled) return;
+        if (!Enabled || EditingJournal) return;
         if (database != null || sourcePath == null) { PollSource(); return; }
         try
         {
@@ -752,13 +736,21 @@ internal sealed partial class DemoWindow : Form
 
     private void Run(Action run)
     {
-        try { run(); }
+        try { if (EndJournalEdit()) run(); }
         catch (Exception error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
     private void RefreshRows()
     {
         filterTimer.Stop();
+        if (EditingJournal) { filterTimer.Start(); return; }
+        refreshing = true;
+        try { FillRows(); }
+        finally { refreshing = false; if (mirror) LoadDetails(); }
+    }
+
+    private void FillRows()
+    {
         grid.Rows.Clear();
         DateTime? start = from.Checked ? (DateTime?)from.Value.Date : null;
         DateTime? end = through.Checked ? (DateTime?)through.Value.Date : null;
@@ -789,7 +781,7 @@ internal sealed partial class DemoWindow : Form
         foreach (var row in rows)
         {
             var cells = new List<object> { row.Id };
-            cells.AddRange(Fields.Select(field => (object)FormatValue(row.Get(field))));
+            cells.AddRange(Fields.Select(field => (object)DisplayValue(row, field)));
             if (mirror)
             {
                 cells.Add(ExternalId(row));
@@ -798,6 +790,7 @@ internal sealed partial class DemoWindow : Form
                     changed.Contains(row.Id) ? (viewingSource ? "Есть правки" : "Изменено") : "Источник");
             }
             int index = grid.Rows.Add(cells.ToArray());
+            grid.Rows[index].Tag = row;
             if (mirror && changed.Contains(row.Id))
                 grid.Rows[index].Cells["State"].Style.BackColor = Color.PaleGoldenrod;
             if (viewingSource) continue;
@@ -814,12 +807,12 @@ internal sealed partial class DemoWindow : Form
             }
             foreach (string field in Fields)
             {
-                if (baseline != null && Equals(baseline.Get(field), row.Get(field))) continue;
+                if (baseline != null && Equals(FieldValue(baseline, field), FieldValue(row, field))) continue;
                 var cell = grid.Rows[index].Cells[field];
                 cell.Style.BackColor = Color.PaleGoldenrod;
-                cell.Style.SelectionBackColor = Color.FromArgb(132, 87, 12);
+                if (!mirror) cell.Style.SelectionBackColor = Color.FromArgb(132, 87, 12);
                 cell.ToolTipText = baseline == null ? "Новая учебная строка" :
-                    (mirror ? "В источнике: " : "При открытии: ") + FormatValue(baseline.Get(field));
+                    (mirror ? "В источнике: " : "При открытии: ") + DisplayValue(baseline, field);
             }
         }
         status.Text = mirror ? String.Format("{0} · Строк: {1} · Отличий: {2} · {3}", viewingSource ? "Источник" : "Мои правки",
@@ -848,12 +841,16 @@ internal sealed partial class DemoWindow : Form
         int[] ids = SelectedIds();
         if (ids.Length == 0) return;
         var row = file.Session.View().First(item => item.Id == ids[0]);
-        using (var prompt = new EditPrompt(Titles[fieldIndex] + (ids.Length > 1 ? " · Изменить строк — " + ids.Length : ""), ids.Length == 1 ? FormatValue(row.Get(Fields[fieldIndex])) : ""))
+        string title = Titles[fieldIndex];
+        if (mirror && Fields[fieldIndex] == "Razm") title = "Размерность образца";
+        if (mirror && Fields[fieldIndex] == "ProbaRazm") title = "Размерность пробы";
+        using (var prompt = new EditPrompt(title + (ids.Length > 1 ? " · Изменить строк — " + ids.Length : ""), ids.Length == 1 ? DisplayValue(row, Fields[fieldIndex]) : ""))
         {
             if (prompt.ShowDialog(this) != DialogResult.OK) return;
             Run(() =>
             {
-                file.Session.Edit(ids, Fields[fieldIndex], ParseValue(Fields[fieldIndex], prompt.Value), prompt.Reason);
+                if (mirror) file.Session.Transform(ids, r => EditCell(r, Fields[fieldIndex], prompt.Value), prompt.Reason);
+                else file.Session.Edit(ids, Fields[fieldIndex], ParseValue(Fields[fieldIndex], prompt.Value), prompt.Reason);
                 RefreshRows();
             });
         }
@@ -891,7 +888,8 @@ internal sealed partial class DemoWindow : Form
     {
         file.Save();
         savedCount = file.Session.Audit.Count;
-        RefreshRows();
+        if (mirror) SetView(viewingSource);
+        else RefreshRows();
     }
 
     private void Restore()
@@ -910,6 +908,7 @@ internal sealed partial class DemoWindow : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (!RunningCheck && !EndJournalEdit()) { e.Cancel = true; return; }
         if (IsDirty && !RunningCheck)
         {
             var answer = MessageBox.Show(this, "Сохранить изменения перед выходом?", Text,
@@ -926,6 +925,7 @@ internal sealed partial class DemoWindow : Form
         {
             sourceTimer.Dispose();
             filterTimer.Dispose();
+            hints.Dispose();
             if (database != null) database.Dispose();
         }
         base.Dispose(disposing);

@@ -120,12 +120,26 @@ namespace Kvant.Editor
 
         public void Edit(IEnumerable<int> ids, string field, object value, string reason)
         {
+            Transform(ids, row => row.WithValue(field, value), reason);
+        }
+
+        internal Measurement GetRow(int id)
+        {
+            Measurement row;
+            return current.TryGetValue(id, out row) ? row : null;
+        }
+
+        // All fields derived from one action share an audit entry and one undo.
+        internal void Transform(IEnumerable<int> ids, Func<Measurement, Measurement> update, string reason)
+        {
             if (ids == null) throw new ArgumentNullException("ids");
             var changes = ids.Distinct().Select(id =>
             {
                 var before = current[id];
-                return new RowChange(before, before.WithValue(field, value));
-            }).Where(change => !ReferenceEquals(change.Before, change.After)).ToList();
+                var after = update(before);
+                if (after == null || after.Id != id) throw new InvalidOperationException("Некорректный номер строки.");
+                return new RowChange(before, after);
+            }).Where(change => !change.Before.HasSameValues(change.After)).ToList();
             Apply(changes, reason, true);
         }
 

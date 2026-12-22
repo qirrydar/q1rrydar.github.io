@@ -60,8 +60,77 @@ internal sealed partial class DemoWindow
         if (!ok) throw new Exception("Mirror check: " + step);
     }
 
+    private void CheckJournalImport()
+    {
+        const string header = "Дата;Время;Название;Элемент;С в образце;Размерность;СКО;ОСКО, %;С в пробе;Размерность";
+        const string values = "19.01.2026;16:52:32;Учебная;Fe;2;мг/л;0;0;4;мкг/л";
+        const string extra = ";Метод;Методика;Калибровка;Параллельные определения";
+        const string details = ";Абсорбция;ГОСТ;К1;\"1,5;2.5\"";
+        string legacy = header + "\r\n" + values;
+        string extended = header + extra + "\r\n" + values + details;
+        string target = path + ".journal.kvantdemo";
+        try
+        {
+            var data = DemoTableFile.Create(target, new Measurement[0]);
+            MirrorSource.Import(data, legacy);
+            data.Save();
+            data = DemoTableFile.Open(target);
+            using (var preview = new ImportPreview(ExportTable.FromText(extended), "Проверка", false, data))
+            {
+                preview.ValidateRows();
+                Require(preview.Comparison(data).Contains("Новых — 0") &&
+                    MirrorSource.Synchronize(data, preview.Records, preview.Supplied) == 1, "upgrade old anonymous import");
+            }
+            var rich = data.Session.View().Single();
+            Require((string)rich.Get("Method") == "Абсорбция" && (string)rich.Get("Procedure") == "ГОСТ" &&
+                (string)rich.Get("Calibration") == "К1" && (string)rich.Get("Replicates") == "1.5;2.5" &&
+                (string)rich.Get("Razm") == "мг/л" && (string)rich.Get("ProbaRazm") == "мкг/л" &&
+                (double)rich.Get("SKO") == 0 && MirrorSource.Import(data, legacy) == 0, "preserve optional journal columns");
+            string withId = "ID;" + header + extra + "\r\n77;" + values + details;
+            MirrorSource.Import(data, withId);
+            int id = data.SourceRows.Values.Single(r => ExternalId(r) == "77").Id;
+            data.Session.Transform(new[] { id }, r => JournalMath.Series(r, new[] {2d, 2d}), "Локальная серия");
+            MirrorSource.Import(data, withId.Replace("Fe;2;", "Fe;3;").Replace("1,5;2.5", "3;3"));
+            data.Save();
+            data = DemoTableFile.Open(target);
+            var edited = data.Session.View().Single(r => r.Id == id);
+            Require((double)data.SourceRows[id].Get("Conc") == 3 && (double)edited.Get("Conc") == 2 &&
+                (string)edited.Get("Replicates") == "2;2", "preserve local series and matching old mean");
+            bool rejected = false;
+            try { MirrorSource.Import(data, withId.Replace("1,5;2.5", "1;;2")); }
+            catch (FormatException) { rejected = true; }
+            Require(rejected && !data.SourceChanged, "reject malformed series");
+            const string raw = "ID;Дата;Название;Элемент;С в образце;Размерность;Параллельные определения\r\n" +
+                "78;19.01.2026;Учебная;Fe;;мг/л;\"1;2;3\"";
+            MirrorSource.Import(data, raw);
+            var sample = data.Session.View().Single(r => ExternalId(r) == "78");
+            Require(Math.Abs((double)sample.Get("Conc") - 2) < 1e-12 &&
+                Math.Abs((double)sample.Get("SKO") - 1) < 1e-12 &&
+                Math.Abs((double)sample.Get("RSKO") - 50) < 1e-12, "derive missing series summaries");
+            data.Session.Transform(new[] { sample.Id }, r => JournalMath.Prepare(JournalMath.RememberSample(r)
+                .WithValue("BlankConc", 1d).WithValue("Amount", 1d).WithValue("Volume", 2d)), "Холостая проба");
+            foreach (string invalid in new[] { raw.Replace(";Fe;", ";Cu;"), raw.Replace("мг/л", "мкг/л") })
+            {
+                rejected = false;
+                try { MirrorSource.Import(data, invalid); }
+                catch (FormatException) { rejected = true; }
+                Require(rejected, "reject incompatible blank");
+            }
+            MirrorSource.Import(data, raw.Replace("1;2;3", "2;4;6"));
+            sample = data.Session.View().Single(r => ExternalId(r) == "78");
+            Require(Math.Abs((double)sample.Get("ProbaConc") - 6) < 1e-12 &&
+                Math.Abs((double)sample.Get("SKO") - 2) < 1e-12, "refresh preparation and series on reimport");
+        }
+        finally
+        {
+            foreach (var name in new[] { target, target + ".bak", target + ".lock" })
+                if (File.Exists(name)) File.Delete(name);
+        }
+    }
+
     private void CheckExcel()
     {
+        CheckJournalImport();
         string source = path + ".xlsx";
         int before = file.SourceRows.Count;
         try
@@ -73,7 +142,8 @@ internal sealed partial class DemoWindow
                 string[] mapped;
                 var examples = new ExportMap(demo, 0).Parse(demo, out mapped);
                 Require(examples.Count == 2 && ExternalId(examples[0]) == "900001" &&
-                    (double)examples[0].Get("RSKO") == 2.5, "packaged sample");
+                    (double)examples[0].Get("RSKO") == 2.5 &&
+                    JournalMath.Decode((string)examples[0].Get("Replicates")).Length == 3, "packaged sample");
             }
             var cells = (object[,])Array.CreateInstance(typeof(object), new[] { 2, 5 }, new[] { 1, 1 });
             object[] labels = { "ID", "Дата", "Название", "Элемент", "В образце" };

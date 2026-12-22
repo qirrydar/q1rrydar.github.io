@@ -11,6 +11,10 @@ internal static class MirrorSource
     internal const string SourceKey = "KvantSourceKey";
     internal static readonly string[] Fields =
         { "DT", "Name", "Element", "Conc", "Razm", "SKO", "ProbaConc", "ProbaRazm" };
+    // Keep the 0.14 BDE field list and anonymous row signature independent of optional export columns.
+    private static readonly string[] ExportFields = Fields.Concat(new[] {
+        "Method", "Procedure", "Calibration", "Replicates"
+    }).ToArray();
     private static readonly string[][] Headings =
     {
         new[] { "Дата и время", "Дата", "DT", "Дата измерения", "Дата/время" },
@@ -20,14 +24,18 @@ internal static class MirrorSource
         new[] { "Размерность образца", "Ед. образца", "Razm" },
         new[] { "СКО", "SKO" },
         new[] { "Содержание в пробе", "С в пробе", "C в пробе", "В пробе", "ProbaConc", "Концентрация в пробе" },
-        new[] { "Размерность пробы", "Ед. пробы", "ProbaRazm" }
+        new[] { "Размерность пробы", "Ед. пробы", "ProbaRazm" },
+        new[] { "Метод", "Method" },
+        new[] { "Методика", "Procedure", "MethodicName" },
+        new[] { "Калибровка", "Calibration", "KalibrName" },
+        new[] { "Параллельные определения", "Replicates" }
     };
 
     internal static string GuessField(string header)
     {
         string clean = String.Join(" ", header.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
         for (int i = 0; i < Headings.Length; i++)
-            if (Headings[i].Contains(clean, StringComparer.OrdinalIgnoreCase)) return Fields[i];
+            if (Headings[i].Contains(clean, StringComparer.OrdinalIgnoreCase)) return ExportFields[i];
         switch (clean.ToUpperInvariant())
         {
             case "ID": case "ID ИСТОЧНИКА": return "ID";
@@ -68,7 +76,7 @@ internal static class MirrorSource
             int id = Column(headers, "ID");
             int time = Column(headers, "Время", "Time");
             int rsko = Column(headers, "ОСКО, %", "ОСКО %", "ОСКО", "RSKO");
-            supplied = Fields.Where((field, i) => columns[i] >= 0)
+            supplied = ExportFields.Where((field, i) => columns[i] >= 0)
                 .Concat(rsko >= 0 ? new[] { "RSKO" } : new string[0]).ToArray();
             var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
             var ids = new HashSet<int>();
@@ -79,17 +87,32 @@ internal static class MirrorSource
                 try
                 {
                     string[] cells = row.Cells;
-                    if (id >= 0 && columns.Take(4).All(i => String.IsNullOrWhiteSpace(cells[i])))
-                        throw new FormatException("Есть ID, но нет данных измерения. Проверьте выгрузку. Таблица не изменена.");
                     var values = new Dictionary<string, object>();
-                    for (int i = 0; i < Fields.Length; i++)
+                    double[] series = null;
+                    for (int i = 0; i < ExportFields.Length; i++)
                     {
+                        if (i >= Fields.Length && columns[i] < 0) continue;
                         string cell = columns[i] < 0 ? "" : cells[columns[i]];
-                        if (i == 0) values.Add(Fields[i], ParseDate(cell, time < 0 ? "" : cells[time]));
-                        else if (i == 3 || i == 5 || i == 6) values.Add(Fields[i], ParseNumber(cell));
-                        else values.Add(Fields[i], cell ?? "");
+                        string field = ExportFields[i];
+                        if (field == "DT") values.Add(field, ParseDate(cell, time < 0 ? "" : cells[time]));
+                        else if (field == "Conc" || field == "SKO" || field == "ProbaConc") values.Add(field, ParseNumber(cell));
+                        else if (field == "Replicates")
+                        {
+                            series = JournalMath.Decode(cell);
+                            values.Add(field, JournalMath.Encode(series));
+                        }
+                        else values.Add(field, cell ?? "");
                     }
                     values.Add("RSKO", ParseNumber(rsko < 0 ? "" : cells[rsko]));
+                    if (series != null && series.Length > 0)
+                    {
+                        // Only fill empty summaries. Never discard an explicit result from the source.
+                        var calculated = JournalMath.Series(new Measurement(0, values), series);
+                        foreach (var field in new[] { "Conc", "SKO", "RSKO" })
+                            if (values[field] == null) values[field] = calculated.Get(field);
+                    }
+                    else if (id >= 0 && columns.Take(4).All(i => String.IsNullOrWhiteSpace(cells[i])))
+                        throw new FormatException("Есть ID, но нет данных измерения. Проверьте выгрузку. Таблица не изменена.");
                     string key;
                     if (id >= 0)
                     {
@@ -172,6 +195,33 @@ internal static class MirrorSource
         return Synchronize(file, rows, supplied);
     }
 
+    internal static bool KeepLocal(Measurement old, Measurement current, string field)
+    {
+        if (!Equals(current.Get(field), old.Get(field))) return true;
+        if ((field == "ProbaConc" || field == "ProbaRazm") && current.Get("SampleStored") != null) return true;
+        // A recalculated number can equal the previous source by coincidence.
+        if (field == "Replicates" || field == "Conc" || field == "SKO" || field == "RSKO" ||
+            field == "ProbaConc" || field == "ProbaRazm")
+            return current.Get("ManualResult") != null || !Equals(current.Get("Replicates"), old.Get("Replicates"));
+        return false;
+    }
+
+    internal static IEnumerable<string> RowFields(Measurement row, string[] supplied)
+    {
+        // A series may supply deviation values even when the file has no deviation columns.
+        return row.Get("Replicates") == null ? supplied : supplied.Union(new[] { "SKO", "RSKO" });
+    }
+
+    internal static void CheckBlank(Measurement old, Measurement current, Measurement incoming, string[] supplied)
+    {
+        if (current == null || current.Get("BlankConc") == null) return;
+        foreach (var field in new[] { "Element", "Razm" })
+            if (supplied.Contains(field) && !Equals(old.Get(field), incoming.Get(field)) &&
+                !Equals(current.Get(field), incoming.Get(field)))
+                throw new FormatException("Строка № " + current.Id + ". Изменился элемент или размерность. " +
+                    "Сначала отключите холостой образец через «Список» и проверьте выгрузку.");
+    }
+
     internal static int Synchronize(DemoTableFile file, IList<Measurement> rows, string[] supplied)
     {
         var sources = file.SourceRows.Values.ToDictionary(row => (string)row.Get(SourceKey));
@@ -192,17 +242,27 @@ internal static class MirrorSource
             }
             Measurement current;
             local.TryGetValue(old.Id, out current);
+            CheckBlank(old, current, incoming, supplied);
             var merged = current;
             var latest = old;
-            foreach (string field in supplied)
+            foreach (string field in RowFields(incoming, supplied))
             {
                 object value = incoming.Get(field);
                 latest = latest.WithValue(field, value);
-                if (current != null && Equals(current.Get(field), old.Get(field)))
+                if (current != null && !KeepLocal(old, current, field))
                     merged = merged.WithValue(field, value);
             }
             if (latest != old)
             {
+                if (current != null && current.Get("SampleStored") != null)
+                {
+                    if (Equals(current.Get("StoredConc"), old.Get("ProbaConc")))
+                        merged = merged.WithValue("StoredConc", latest.Get("ProbaConc"));
+                    if (Equals(current.Get("StoredUnit"), old.Get("ProbaRazm")))
+                        merged = merged.WithValue("StoredUnit", latest.Get("ProbaRazm"));
+                    if (!Equals(current.Get("Conc"), merged.Get("Conc")) || !Equals(current.Get("Razm"), merged.Get("Razm")))
+                        merged = JournalMath.Prepare(merged);
+                }
                 updates.Add(latest);
                 if (!old.HasSameValues(current)) sourceOnly.Add(new RowChange(old, latest));
             }
