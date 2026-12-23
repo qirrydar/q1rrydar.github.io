@@ -22,6 +22,10 @@ internal sealed class ImportPreview : Form
     internal ExportMap Map;
     internal IList<Measurement> Records;
     internal string[] Supplied;
+    internal ImportMatch Match;
+    private string[] matchedFields;
+    private int matchedHeader;
+    private readonly DemoTableFile destination;
 
     internal static string ChooseSheet(IWin32Window owner, string[] sheets)
     {
@@ -44,6 +48,7 @@ internal sealed class ImportPreview : Form
     internal ImportPreview(ExportTable source, string title, bool follow, DemoTableFile destination = null)
     {
         table = source;
+        this.destination = destination;
         Text = "Импорт в зеркало · " + title + (table.Sheet == null ? "" : " · " + table.Sheet);
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(Math.Min(940, Screen.PrimaryScreen.WorkingArea.Width),
@@ -115,15 +120,61 @@ internal sealed class ImportPreview : Form
         };
     }
 
+    internal static ImportMatch Resolve(IWin32Window owner, DemoTableFile file, IList<Measurement> rows, bool full)
+    {
+        return ImportMatch.Create(file,rows,(row,options) => ChooseMeasurement(owner,row,options),full);
+    }
+
+    private static Measurement ChooseMeasurement(IWin32Window owner, Measurement row, Measurement[] options)
+    {
+        using (var dialog = new Form { Text = "Сопоставить измерение без ID", StartPosition = FormStartPosition.CenterParent,
+            Size = new Size(Math.Min(960,Screen.PrimaryScreen.WorkingArea.Width),400), MinimumSize = new Size(540,320),
+            MinimizeBox = false, Padding = new Padding(8) })
+        {
+            var instructions = new Label { Dock = DockStyle.Top, Height = 50, Text =
+                "Первая строка пришла из выгрузки. Выбери прежнее измерение для обновления или добавь отдельное. " +
+                "Локальные правки сохранятся. Отмена остановит всю загрузку." };
+            var list = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, RowHeadersVisible = false,
+                AllowUserToAddRows = false, AllowUserToDeleteRows = false, MultiSelect = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells };
+            foreach (var title in new[] { "Строка", "Дата и время", "Название", "Элемент", "С в образце", "Ед.", "СКО", "ОСКО, %", "Определения", "С в пробе", "Методика", "Калибровка" })
+                list.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = title, SortMode = DataGridViewColumnSortMode.NotSortable });
+            foreach (var item in new[] { row }.Concat(options))
+                list.Rows.Add(item == row ? "Выгрузка" : "№ " + item.Id, String.Format("{0:dd.MM.yyyy HH:mm:ss}",item.Timestamp),
+                    item.Name,item.Element,item.Get("Conc"),item.Get("Razm"),item.Get("SKO"),item.Get("RSKO"),
+                    item.Get("Replicates"),item.Get("ProbaConc"),item.Get("Procedure"),item.Get("Calibration"));
+            list.Rows[0].Frozen = true;
+            list.Rows[0].DefaultCellStyle.BackColor = Color.LightCyan;
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft };
+            var cancel = new Button { Width = 90, Height = 32, Text = "Отмена", DialogResult = DialogResult.Cancel };
+            var add = new Button { Width = 156, Height = 32, Text = "Добавить отдельно", DialogResult = DialogResult.No };
+            var link = new Button { Width = 178, Height = 32, Text = "Обновить выбранную", Enabled = false, DialogResult = DialogResult.Yes };
+            list.SelectionChanged += delegate { link.Enabled = list.SelectedRows.Count == 1 && list.SelectedRows[0].Index > 0; };
+            buttons.Controls.AddRange(new Control[] { cancel, add, link });
+            dialog.Controls.AddRange(new Control[] { list, instructions, buttons });
+            dialog.CancelButton = cancel;
+            var answer = dialog.ShowDialog(owner);
+            if (answer == DialogResult.No) return null;
+            if (answer == DialogResult.Yes && link.Enabled) return options[list.SelectedRows[0].Index-1];
+            throw new OperationCanceledException("Загрузка отменена. Данные не изменены.");
+        }
+    }
+
     internal void ValidateRows()
     {
         grid.EndEdit();
+        // Reuse the user's choices between «Сверить» and «Импортировать» on this snapshot.
+        if (matchedFields != null && matchedHeader == Map.Header && matchedFields.SequenceEqual(Map.Fields)) return;
+        matchedFields = null;
         Records = Map.Parse(table, out Supplied);
+        Match = destination == null ? null : Resolve(this,destination,Records,false);
+        matchedHeader = Map.Header;
+        matchedFields = Map.Fields.ToArray();
     }
 
     internal string Comparison(DemoTableFile destination)
     {
-        string result = Compare(destination, Records, Supplied, Map.Fields.Contains("ID"));
+        string result = Compare(destination, Records, Supplied, Map.Fields.Contains("ID"),Match);
         if (!DatabaseCount.HasValue) return result;
         string status = DatabaseCount.Value == Records.Count ?
             "Количество совпало. Проверьте ID и значения." :
@@ -132,16 +183,17 @@ internal sealed class ImportPreview : Form
             status + Environment.NewLine + result;
     }
 
-    internal static string Compare(DemoTableFile destination, IList<Measurement> Records, string[] Supplied, bool hasId)
+    internal static string Compare(DemoTableFile destination, IList<Measurement> Records, string[] Supplied, bool hasId, ImportMatch match = null)
     {
-        var baseline = destination.SourceRows.Values.ToDictionary(row => (string)row.Get(MirrorSource.SourceKey));
+        if (match == null) match = ImportMatch.Create(destination,Records);
         var local = destination.Session.View().ToDictionary(row => row.Id);
         int added = 0, updated = 0, conflicts = 0, deleted = 0;
         var changed = new HashSet<string>();
         foreach (var row in Records)
         {
-            Measurement old, current;
-            if (!baseline.TryGetValue((string)row.Get(MirrorSource.SourceKey), out old))
+            var old = match.Previous(row);
+            Measurement current;
+            if (old == null)
             {
                 added++;
                 continue;
@@ -163,9 +215,9 @@ internal sealed class ImportPreview : Form
         var lines = new List<string> {
             "Строк в выгрузке — " + Records.Count,
             hasId ? "Все ID заполнены и уникальны в этом файле." :
-                "Без ID. Сверка по измерению и номеру повтора. Метод, методика, калибровка и серия не входят в ключ.",
+                "Без ID. Строки сверены по дате, времени, названию, элементу и результатам.",
             "Новых — " + added + ", с изменениями — " + updated + ", совпало — " + (Records.Count - added - updated),
-            "Ранее загруженных строк вне выгрузки — " + (baseline.Count - Records.Count + added),
+            "Ранее загруженных строк вне выгрузки — " + (destination.SourceRows.Count - Records.Count + added),
             "Локально удалённых среди загружаемых — " + deleted,
             "Конфликтов в ячейках — " + conflicts + ". Локальные правки сохранятся.",
             "Выбранные поля — " + String.Join(", ", Supplied.Select(label))
@@ -205,6 +257,6 @@ internal sealed class ImportPreview : Form
         info.ForeColor = id ? SystemColors.ControlText : Color.SaddleBrown;
         info.Text = "Строк данных — " + (table.Rows.Count - Map.Header - 1) + ". " +
             (id ? "Совпадающие ID обновятся. Выберите выгрузку той же базы." :
-                "Без ID изменённая запись может добавиться как новая. Номер по порядку не заменяет ID.");
+                "Без ID зеркало сопоставит строки с исходными измерениями. Спорные совпадения потребуют выбора.");
     }
 }

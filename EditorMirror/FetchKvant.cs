@@ -28,17 +28,17 @@ internal sealed partial class DemoWindow
             if (!map.Fields.Contains("SKO") && old.Any(r => r.Get("SKO") != null))
                 throw new InvalidOperationException("КВАНТ не передал СКО. Включите «Вид» → «абс. СКО» и повторите. Таблица не изменена.");
         }
-        var comparison = ImportPreview.Compare(file, rows, fields, map.Fields.Contains("ID"));
+        var match = ImportPreview.Resolve(this,file,rows,allDates);
+        var comparison = ImportPreview.Compare(file, rows, fields, map.Fields.Contains("ID"),match);
         if (table.Series != null) comparison = "Параллельных определений — " + table.Series.Measurements +
             " · Строк с сериями — " + table.Series.Count + Environment.NewLine + comparison;
-        var warning = map.Fields.Contains("ID") ? "" :
-            "\nКВАНТ не передал ID. Изменённые записи могут добавиться как новые.";
+        var warning = "";
         if (!map.Fields.Contains("Time")) warning += "\nВремя отсутствует. Для точных дат включите «Вид» → «Время».";
         if (MessageBox.Show(this, table.Sheet + "\n" + comparison + warning +
             (allDates ? "\n\nЗагрузить все полученные строки в зеркало?" : "\n\nЗагрузить текущую выборку в зеркало?"), "Получить из КВАНТ · Сверка",
             MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         SetSource(null);
-        ApplyExport(rows, fields, "КВАНТ · Excel");
+        ApplyExport(rows, fields, "КВАНТ · Excel",match);
         if (table.Series != null) sourceStatus.Text = "Получено определений — " + table.Series.Measurements;
         SetView(true);
     }

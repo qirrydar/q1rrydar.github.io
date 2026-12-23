@@ -7,8 +7,8 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.17.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.17.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.18.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.18.0.0")]
 
 internal static class Program
 {
@@ -314,7 +314,7 @@ internal sealed partial class DemoWindow : Form
         localButton.Checked = !source;
         grid.ReadOnly = source;
         grid.Columns["Origin"].ReadOnly = grid.Columns["State"].ReadOnly = true;
-        Text = "Дежурная таблица · KvantMirror 0.17" + (workspace.Length == 0 ? "" : " · " + workspace) +
+        Text = "Дежурная таблица · KvantMirror 0.18" + (workspace.Length == 0 ? "" : " · " + workspace) +
             (source ? " · Исходные значения · Только чтение" : " · Мои правки");
         foreach (ToolStripItem item in actions.Items)
             item.Enabled = !source || item.Text == "Копировать строки" || item.Text == "Сохранить" || item.Text == "Журнал" || item.Text == "Копии";
@@ -475,7 +475,7 @@ internal sealed partial class DemoWindow : Form
     private void AcceptExport(ImportPreview preview, string title, string watch, byte[] bytes)
     {
         SetSource(null);
-        ApplyExport(preview.Records, preview.Supplied, title);
+        ApplyExport(preview.Records, preview.Supplied, title, preview.Match);
         SetView(true);
         if (watch == null) return;
         sourcePath = watch;
@@ -637,10 +637,10 @@ internal sealed partial class DemoWindow : Form
         }
     }
 
-    private int CommitImport(IList<Measurement> records, string[] supplied)
+    private int CommitImport(IList<Measurement> records, string[] supplied, ImportMatch match = null)
     {
         if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
-        int count = MirrorSource.Synchronize(file, records, supplied);
+        int count = MirrorSource.Synchronize(file, records, supplied, match);
         if (count == 0) return 0;
         try { file.Save(); }
         catch
@@ -655,9 +655,9 @@ internal sealed partial class DemoWindow : Form
         return count;
     }
 
-    private void ApplyExport(IList<Measurement> records, string[] supplied, string title)
+    private void ApplyExport(IList<Measurement> records, string[] supplied, string title, ImportMatch match = null)
     {
-        int count = CommitImport(records, supplied);
+        int count = CommitImport(records, supplied, match);
         sourceStatus.Text = title + " · Прочитано " + records.Count + " · Добавлено или обновлено " + count;
         sourceStatus.ToolTipText = sourceStatus.Text;
     }

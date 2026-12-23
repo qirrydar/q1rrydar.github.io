@@ -128,9 +128,68 @@ internal sealed partial class DemoWindow
         }
     }
 
+    private void CheckAnonymousUpdates()
+    {
+        const string header = "Дата;Время;Название;Элемент;С в образце;Размерность;СКО;ОСКО, %\r\n";
+        const string prefix = "01.01.2026;9:11:47;A;Cu;";
+        const string a = prefix + "1;мг/л;0,2;20\r\n";
+        const string b = prefix + "2;мг/л;0,2;10\r\n";
+        const string c = prefix + "3;мг/л;0,3;10\r\n";
+        const string d = prefix + "4;мг/л;0,4;10\r\n";
+        string target = path + ".match.kvantdemo";
+        try
+        {
+            var data = DemoTableFile.Create(target,new Measurement[0]);
+            MirrorSource.Import(data,header + a + b);
+            var key = data.SourceRows[1].Get(MirrorSource.SourceKey);
+            data.Session.Edit(new[] {1},"Name","Локально","Проверка");
+            data.Session.Edit(new[] {1},"Conc",9d,"Проверка");
+            data.Save();
+            data = DemoTableFile.Open(target);
+            string[] fields;
+            var rows = MirrorSource.Parse(header + b + c,out fields);
+            var preview = ImportPreview.Compare(data,rows,fields,false);
+            Require(preview.Contains("Новых — 0, с изменениями — 1") && preview.Contains("Конфликтов в ячейках — 1") &&
+                !data.SourceChanged, "anonymous preview");
+            Require(MirrorSource.Synchronize(data,rows,fields) == 1, "anonymous correction");
+            data.Save();
+            data = DemoTableFile.Open(target);
+            Require(data.SourceRows.Count == 2 && Equals(data.SourceRows[1].Get(MirrorSource.SourceKey),key) &&
+                Equals(data.SourceRows[1].Get("Conc"),3d) && Equals(data.SourceRows[2].Get("Conc"),2d) &&
+                data.Session.GetRow(1).Name == "Локально" && Equals(data.Session.GetRow(1).Get("Conc"),9d) &&
+                MirrorSource.Import(data,header + c + b) == 0, "stable link after reorder and reload");
+            var uncertain = MirrorSource.Parse(header + a + d,out fields);
+            bool blocked = false;
+            try { MirrorSource.Synchronize(data,uncertain,fields); } catch (FormatException) { blocked = true; }
+            Require(blocked && !data.SourceChanged, "ambiguous automatic update is atomic");
+            var match = ImportMatch.Create(data,uncertain,(row,choices) => choices.Last());
+            Require(ImportPreview.Compare(data,uncertain,fields,false,match).Contains("Новых — 0") &&
+                MirrorSource.Synchronize(data,uncertain,fields,match) == 2 && Equals(data.SourceRows[2].Get("Conc"),1d),
+                "manual matching used once per candidate");
+            Require(MirrorSource.Import(data,header + a + d + b) == 1 && data.SourceRows.Count == 3 &&
+                MirrorSource.Import(data,header + b + d + a) == 0, "new row reuses an obsolete signature safely");
+            data.Session.Delete(new[] {1},"Проверка удаления");
+            Require(MirrorSource.Import(data,header + b + c + a) == 1 && data.Session.View().Count == 2 &&
+                Equals(data.SourceRows[1].Get("Conc"),3d), "source update respects local deletion");
+            var renamed = MirrorSource.Parse(header + b + c + a.Replace(";A;",";B;"),out fields);
+            match = ImportMatch.Create(data,renamed,(row,choices) => choices.Single(),true);
+            Require(MirrorSource.Synchronize(data,renamed,fields,match) == 1 && data.SourceRows[2].Name == "B" &&
+                data.SourceRows.Count == 3, "confirm changed identity");
+            Require(MirrorSource.Import(data,header + c + c + b + a.Replace(";A;",";B;")) == 1 &&
+                MirrorSource.Import(data,header + c + c + b + a.Replace(";A;",";B;")) == 0, "preserve real repeats");
+            Console.WriteLine("Passed anonymous corrections, reorder, ambiguity, deletions and repeated import.");
+        }
+        finally
+        {
+            foreach (var name in new[] { target, target + ".bak", target + ".lock" })
+                if (File.Exists(name)) File.Delete(name);
+        }
+    }
+
     private void CheckExcel()
     {
         CheckJournalImport();
+        CheckAnonymousUpdates();
         string source = path + ".xlsx";
         int before = file.SourceRows.Count;
         try

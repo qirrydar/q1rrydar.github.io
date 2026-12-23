@@ -60,7 +60,7 @@ internal static class MirrorSource
         return Parse(text, out ignored);
     }
 
-    private static IList<Measurement> Parse(string text, out string[] supplied)
+    internal static IList<Measurement> Parse(string text, out string[] supplied)
     {
         var table = ExportTable.FromText(text);
         return new ExportMap(table, table.GuessHeader()).Parse(table, out supplied);
@@ -225,9 +225,10 @@ internal static class MirrorSource
                     "Сначала отключите холостой образец через «Список» и проверьте выгрузку.");
     }
 
-    internal static int Synchronize(DemoTableFile file, IList<Measurement> rows, string[] supplied)
+    internal static int Synchronize(DemoTableFile file, IList<Measurement> rows, string[] supplied, ImportMatch match = null)
     {
-        var sources = file.SourceRows.Values.ToDictionary(row => (string)row.Get(SourceKey));
+        if (match == null) match = ImportMatch.Create(file,rows);
+        var keys = new HashSet<string>(file.SourceRows.Values.Select(row => (string)row.Get(SourceKey)));
         var local = file.Session.View().ToDictionary(row => row.Id);
         int nextId = Math.Max(0, file.SourceRows.Keys.Concat(local.Keys).DefaultIfEmpty().Max());
         var updates = new List<Measurement>();
@@ -235,10 +236,20 @@ internal static class MirrorSource
         var sourceOnly = new List<RowChange>();
         foreach (var incoming in rows)
         {
-            Measurement old;
-            if (!sources.TryGetValue((string)incoming.Get(SourceKey), out old))
+            var old = match.Previous(incoming);
+            if (old == null)
             {
-                var added = new Measurement(checked(++nextId), incoming.CopyFields());
+                var fields = incoming.CopyFields();
+                if (!keys.Add((string)fields[SourceKey]))
+                {
+                    if (!((string)fields[SourceKey]).StartsWith("row:",StringComparison.Ordinal))
+                        throw new FormatException("Повторяется ID измерения.");
+                    // A genuinely new row can now contain the original values of an edited one.
+                    string fresh = "row:" + Guid.NewGuid().ToString("N");
+                    keys.Add(fresh);
+                    fields[SourceKey] = fresh;
+                }
+                var added = new Measurement(checked(++nextId), fields);
                 updates.Add(added);
                 changes.Add(new RowChange(null, added));
                 continue;
