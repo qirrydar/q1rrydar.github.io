@@ -7,8 +7,8 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.18.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.18.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.19.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.19.0.0")]
 
 internal static class Program
 {
@@ -314,7 +314,7 @@ internal sealed partial class DemoWindow : Form
         localButton.Checked = !source;
         grid.ReadOnly = source;
         grid.Columns["Origin"].ReadOnly = grid.Columns["State"].ReadOnly = true;
-        Text = "Дежурная таблица · KvantMirror 0.18" + (workspace.Length == 0 ? "" : " · " + workspace) +
+        Text = "Дежурная таблица · KvantMirror 0.19" + (workspace.Length == 0 ? "" : " · " + workspace) +
             (source ? " · Исходные значения · Только чтение" : " · Мои правки");
         foreach (ToolStripItem item in actions.Items)
             item.Enabled = !source || item.Text == "Копировать строки" || item.Text == "Сохранить" || item.Text == "Журнал" || item.Text == "Копии";

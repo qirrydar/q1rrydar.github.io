@@ -187,9 +187,41 @@ internal sealed partial class DemoWindow
                 Require(test.SelectedRecord().Timestamp == new DateTime(2026, 4, 3, 9, 11, 47), "date preserves time");
                 JournalInput(journal, 0, journal.Columns["Time"].Index, "8:45:16");
                 Require(test.SelectedRecord().Timestamp == new DateTime(2026, 4, 3, 8, 45, 16), "time preserves date");
+                var toggle = test.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<CheckBox>())
+                    .Single(c => c.AccessibleName == "Нижняя панель");
+                var bottom = test.Controls.OfType<StatusStrip>().Single();
+                Require(toggle.Checked && bottom.Visible, "bottom panel visible");
+                toggle.Checked = false;
+                Require(!bottom.Visible && test.series.Visible && toggle.Visible, "hide only bottom panel");
+                toggle.Checked = true;
+                Require(bottom.Visible && test.series.Rows.Count == 0, "restore bottom panel, no empty replicate");
+                var add = test.series.ContextMenuStrip.Items.Cast<ToolStripItem>().Single(i => i.Text == "Добавить строку");
+                add.PerformClick();
+                Require(test.series.Rows.Count == 1 && test.series.IsCurrentCellInEditMode, "start editing new replicate");
+                ((TextBox)test.series.EditingControl).Text = "1";
+                var editor = (TextBox)test.series.EditingControl;
+                var escape = Message.Create(editor.Handle, 0x100, (IntPtr)Keys.Escape, IntPtr.Zero);
+                editor.PreProcessMessage(ref escape);
+                Application.DoEvents();
+                Require(test.series.Rows.Count == 0, "cancel empty replicate");
+                add.PerformClick();
+                journal.Focus();
+                Application.DoEvents();
+                Require(test.series.Rows.Count == 0, "leave empty replicate");
                 foreach (string value in new[] { "0,0964", "0,0988", "0,1043" })
-                    JournalInput(test.series, test.series.Rows.Count - 1, 1, value);
+                {
+                    add.PerformClick();
+                    ((TextBox)test.series.EditingControl).Text = value;
+                    Require(test.series.EndEdit(), "commit new replicate");
+                    Application.DoEvents();
+                }
+                Require(test.series.Rows.Count == 3 && test.infoLine.Text == "", "only filled replicates");
                 var calculated = test.SelectedRecord();
+                JournalInput(test.series, 1, 1, "");
+                Require(test.series.Rows.Count == 2 && Equals(test.SelectedRecord().Get("Replicates"),"0.0964;0.1043"),
+                    "cleared replicate removed");
+                test.UndoLocal();
+                Require(test.series.Rows.Count == 3 && calculated.HasSameValues(test.SelectedRecord()), "restore cleared replicate");
                 Require(Math.Abs((double)calculated.Get("Conc") - 0.09983333333333333) < 1e-14 &&
                     Math.Abs((double)calculated.Get("SKO") - 0.004050102879351752) < 1e-14 &&
                     Math.Abs((double)calculated.Get("RSKO") - 4.056864319884894) < 1e-11, "parallel mean and sample SD/RSD");

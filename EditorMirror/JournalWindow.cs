@@ -130,8 +130,15 @@ internal sealed partial class DemoWindow
         var keys = new[] { view, choose, delete, print, excel, quality, exit };
         int[] widths = { 100,108,108,108,108,171,108 };
         bar.Controls.AddRange(keys);
+        var showBottom = new CheckBox { Checked = true, AccessibleName = "Нижняя панель",
+            CheckAlign = ContentAlignment.MiddleCenter };
+        hints.SetToolTip(showBottom, "Показать или скрыть нижнюю панель");
+        showBottom.CheckedChanged += delegate { bottom.Visible = showBottom.Checked; };
+        bar.Controls.Add(showBottom);
         Action arrange = delegate {
-            double scale = Math.Min(1, (double)bar.ClientSize.Width / widths.Sum());
+            int available = Math.Max(0, bar.ClientSize.Width - 32);
+            showBottom.SetBounds(available, 2, 32, 34);
+            double scale = Math.Min(1, (double)available / widths.Sum());
             int x = 0;
             for (int i = 0; i < keys.Length; i++)
             {
@@ -242,6 +249,8 @@ internal sealed partial class DemoWindow
         series.CellEndEdit += ShowEditError;
         series.KeyDown += SeriesKey;
         series.ContextMenuStrip = new ContextMenuStrip();
+        var add = series.ContextMenuStrip.Items.Add("Добавить строку", null, delegate { Run(AddReplicate); });
+        series.ContextMenuStrip.Opening += delegate { add.Enabled = !series.ReadOnly; };
         series.ContextMenuStrip.Items.Add("Вставить серию     Ctrl+V", null, delegate { Run(PasteSeries); });
         series.ContextMenuStrip.Items.Add("Удалить выбранные     Del", null, delegate { Run(RemoveReplicates); });
         series.ContextMenuStrip.Items.Add("Сверить итоги с серией…", null, delegate { Run(CompareSeries); });
@@ -266,7 +275,7 @@ internal sealed partial class DemoWindow
             prep.Controls.Add(factorLabels[i]);
             prep.Controls.Add(factors[i]);
         }
-        hints.SetToolTip(series, "Введите концентрацию в пустую строку. Ctrl+V — вставить серию из Excel. Del — удалить.");
+        hints.SetToolTip(series, "Правый клик → Добавить строку. Ctrl+V — вставить серию из Excel. Del — удалить.");
         hints.SetToolTip(markBlank, "Назначить выбранную строку холостым образцом или снять назначение");
         hints.SetToolTip(attachBlank, "Применить значение холостого образца к выбранным строкам");
         lower.Controls.AddRange(new Control[] {seriesTitle, series, blanks, prep, infoLine});

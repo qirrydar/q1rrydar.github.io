@@ -183,7 +183,7 @@ internal sealed partial class DemoWindow
                 dialog.Controls.Add(box);
             }
             dialog.Controls.Add(new Label {Left = 12, Top = 142, Width = 636, Height = 68,
-                Text = "Определений — " + values.Length + ". СКО по n − 1. ОСКО от модуля среднего.\n" +
+                Text = "Определений — " + values.Length + ".\n" +
                     (original == null ? "Локальная строка без источника." : DiffersAtFourPlaces(original, calculated) ?
                     "Есть отличие от источника при округлении до 4 знаков. Проверьте точность исходной серии." :
                     "По заполненным полям источника расхождений до 4 знаков не найдено.") });

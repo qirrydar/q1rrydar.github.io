@@ -173,8 +173,7 @@ internal sealed partial class DemoWindow
             else if (row.Get("IsBlank") != null) info = "Холостой образец";
             else if (row.Get("BlankConc") != null) info = "Холостой · " + row.Get("BlankName") + " (" + FormatValue(row.Get("BlankConc")) + ")";
             else if (viewingSource) info = "Только чтение · для ввода нажмите «Мои правки»";
-            else if (row.Get("Replicates") == null) info = "Введите значение или вставьте столбец (Ctrl+V)";
-            else info = "СКО по n − 1 · ОСКО от модуля среднего";
+            else if (row.Get("Replicates") == null) info = "Правый клик → Добавить строку";
         }
         infoLine.Text = info;
         hints.SetToolTip(infoLine, info);
@@ -199,7 +198,6 @@ internal sealed partial class DemoWindow
                 var values = JournalMath.Decode((string)row.Get("Replicates"));
                 int[] numbers = SeriesNumbers(row,values.Length);
                 for (int i = 0; i < values.Length; i++) series.Rows.Add(numbers[i], FormatValue(values[i]));
-                if (canEdit) series.Rows.Add(numbers[values.Length], "");
                 if (series.Rows.Count != 0) series.CurrentCell = series.Rows[0].Cells[1];
             }
             ShowFactors(row);
@@ -223,6 +221,18 @@ internal sealed partial class DemoWindow
             throw new InvalidOperationException("Выберите строку в верхней таблице.");
         file.Session.Transform(new[] { detailId.Value }, row => JournalMath.Series(row, values).WithValue("ReplicateNumbers",numbers), reason);
         UpdateLocalLine(grid.CurrentRow);
+    }
+
+    private void AddReplicate()
+    {
+        RequireLocal();
+        var row = SelectedRecord();
+        if (row == null || row.Id != detailId) return;
+        int count = JournalMath.Decode((string)row.Get("Replicates")).Length;
+        if (series.Rows.Count == count) series.Rows.Add(SeriesNumbers(row,count)[count], "");
+        series.Focus();
+        series.CurrentCell = series.Rows[count].Cells[1];
+        if (!series.BeginEdit(true)) LoadDetails();
     }
 
     private void ValidateReplicate(object sender, DataGridViewCellParsingEventArgs e)
@@ -262,14 +272,13 @@ internal sealed partial class DemoWindow
         var row = file.Session.GetRow(detailId.Value);
         if (row == null) return;
         var values = JournalMath.Decode((string)row.Get("Replicates"));
-        if (series.Rows.Count < values.Length + 1) series.Rows.Add(values.Length + 1, "");
         var numbers = SeriesNumbers(row,values.Length);
         for (int i = 0; i < series.Rows.Count; i++)
         {
             if (i < numbers.Length) series.Rows[i].Cells[0].Value = numbers[i];
             series.Rows[i].Cells[1].Value = i < values.Length ? FormatValue(values[i]) : "";
         }
-        if (series.Rows.Count > values.Length + 1 && IsHandleCreated)
+        if (series.Rows.Count > values.Length && IsHandleCreated)
             BeginInvoke(new MethodInvoker(delegate { if (!IsDisposed) LoadDetails(); }));
     }
 
@@ -286,7 +295,7 @@ internal sealed partial class DemoWindow
         RequireLocal();
         var values = JournalMath.ClipboardValues(Clipboard.GetText());
         if (values.Length == 0) return;
-        if (series.Rows.Count > 1 && MessageBox.Show(this, "Заменить текущую серию и пересчитать результат?",
+        if (series.Rows.Count > 0 && MessageBox.Show(this, "Заменить текущую серию и пересчитать результат?",
             "Параллельные определения", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
             MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         ApplySeries(values, "Вставка серии из буфера");
@@ -332,7 +341,12 @@ internal sealed partial class DemoWindow
     protected override bool ProcessCmdKey(ref Message msg, Keys keys)
     {
         if (!mirror) return base.ProcessCmdKey(ref msg, keys);
-        if (keys == (Keys.Control | Keys.S)) Run(Save);
+        if (keys == Keys.Escape && series.IsCurrentCellInEditMode)
+        {
+            series.CancelEdit();
+            series.EndEdit();
+        }
+        else if (keys == (Keys.Control | Keys.S)) Run(Save);
         else if (EditingJournal || search.Focused || element.Focused) return base.ProcessCmdKey(ref msg, keys);
         else if (keys == (Keys.Control | Keys.Z)) Run(UndoLocal);
         else if (keys == Keys.Insert) Run(() => { RequireLocal(); AddLocal(); });
