@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 internal static partial class KvantBridge
@@ -30,6 +32,34 @@ internal static partial class KvantBridge
 
 internal static partial class KvantLaunch
 {
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rectangle bounds);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(
+        IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+    private static readonly IntPtr WindowTop = IntPtr.Zero;
+
+    private static Rectangle JournalBounds(Rectangle bounds, DemoWindow mirror)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+            return mirror.Bounds;
+        var area = Screen.FromRectangle(bounds).WorkingArea;
+        int width = Math.Min(area.Width, Math.Max(mirror.MinimumSize.Width, bounds.Width));
+        int height = Math.Min(area.Height, Math.Max(mirror.MinimumSize.Height, bounds.Height));
+        int x = Math.Max(area.Left, Math.Min(bounds.Left, area.Right - width));
+        int y = Math.Max(area.Top, Math.Min(bounds.Top, area.Bottom - height));
+        return new Rectangle(x, y, width, height);
+    }
+
+    internal static void PlaceMirror(DemoWindow mirror, Rectangle bounds)
+    {
+        mirror.StartPosition = FormStartPosition.Manual;
+        mirror.Bounds = bounds;
+        // Put the replacement above normal windows and activate it after the client journal closes.
+        if (!SetWindowPos(mirror.Handle, WindowTop, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x0040))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        mirror.BringToFront();
+        mirror.Activate();
+    }
+
     internal static void WatchJournal(string path, bool start, string tablePath)
     {
         path = Validate(path);
@@ -69,6 +99,8 @@ internal static partial class KvantLaunch
                         if (journal == IntPtr.Zero) { seen = IntPtr.Zero; return; }
                         if (journal == seen || !KvantBridge.JournalReady(journal,client.Id)) return;
                         seen = journal;
+                        Rectangle journalBounds;
+                        if (!GetWindowRect(journal, out journalBounds)) return;
                         if ((Control.ModifierKeys & Keys.Shift) != 0) return;
                         if (mirror == null)
                         {
@@ -103,8 +135,7 @@ internal static partial class KvantLaunch
                         }
                         if (!client.HasExited && !mirror.FetchingJournal && mirror.Visible && mirror.Enabled && KvantBridge.CloseJournal(journal,client.Id))
                         {
-                            mirror.BringToFront();
-                            mirror.Activate();
+                            PlaceMirror(mirror, JournalBounds(journalBounds, mirror));
                         }
                     }
                     catch (Exception error)

@@ -7,8 +7,8 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.22.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.22.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.23.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.23.0.0")]
 
 internal static class Program
 {
@@ -1075,4 +1075,5 @@ internal sealed partial class DemoWindow : Form
         return input;
     }
 }
+
 

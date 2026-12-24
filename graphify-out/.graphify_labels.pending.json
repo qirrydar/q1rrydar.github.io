@@ -5,10 +5,10 @@
   "3": "system",
   "4": "Measurement",
   "5": "DemoTableFile",
-  "6": "DemoWindow.ValidateReplicate",
+  "6": "Measurement.Get",
   "7": "read_copy.py",
   "8": "DemoWindow.ConfigureJournalGrid",
-  "9": "Measurement.Get",
+  "9": "Measurement",
   "10": "Что собрать на компьютере КВАНТ-2А",
   "11": "Проверка формата FreeMeasures",
   "12": "Совместный запуск КВАНТ-2А и KvantMirror",
@@ -22,7 +22,6 @@
   "20": "DemoWindow.LoadDetails",
   "21": "DemoWindow.EditField",
   "22": "Как продолжить работу над KvantMirror",
-  "23": "DemoWindow.DisplayValue",
-  "24": "DemoWindow.CheckExcel",
+  "24": "DemoWindow.CheckWorkflow",
   "25": "DemoWindow.CheckExcel"
 }

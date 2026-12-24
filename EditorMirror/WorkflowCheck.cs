@@ -10,6 +10,9 @@ internal sealed partial class DemoWindow
 {
     private void CheckLaunchSafety()
     {
+        var target = new System.Drawing.Rectangle(25, 30, 600, 450);
+        KvantLaunch.PlaceMirror(this, target);
+        Require(Bounds == target && Form.ActiveForm == this, "place mirror above client journal");
         foreach (var args in new[] {
             new[] { "--together" }, new[] { "--observe" }, new[] { "--trial", "extra" },
             new[] { "--unknown" }, new[] { @"\\server\share\data.csv" }, new[] { @"\\?\C:\data.csv" },
