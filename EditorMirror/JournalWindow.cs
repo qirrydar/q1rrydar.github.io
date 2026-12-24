@@ -7,6 +7,7 @@ using Kvant.Editor;
 internal sealed partial class DemoWindow
 {
     private bool refreshing;
+    private CheckBox showBottom;
     private readonly DataGridView series = new DataGridView();
     private readonly ToolTip hints = new ToolTip();
     private readonly Panel lower = new Panel { Dock = DockStyle.Bottom };
@@ -136,11 +137,11 @@ internal sealed partial class DemoWindow
         int[] widths = { 72,72,72,72,72,113,72 };
         foreach (var button in keys) StyleButton(button,false);
         bar.Controls.AddRange(keys);
-        var showBottom = new CheckBox { Checked = false, AccessibleName = "Нижняя панель",
+        showBottom = new CheckBox { Checked = false, AccessibleName = "Нижняя панель",
             CheckAlign = ContentAlignment.MiddleCenter };
         bottom.Visible = false;
-        hints.SetToolTip(showBottom, "Показать или скрыть нижнюю панель");
-        showBottom.CheckedChanged += delegate { bottom.Visible = showBottom.Checked; };
+        hints.SetToolTip(showBottom, "Показать или скрыть нижнюю панель и полный заголовок");
+        showBottom.CheckedChanged += delegate { bottom.Visible = showBottom.Checked; UpdateJournalTitle(); };
         bar.Controls.Add(showBottom);
         Action arrange = delegate {
             int available = Math.Max(0, bar.ClientSize.Width - 32);

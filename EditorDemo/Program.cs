@@ -7,8 +7,8 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.23.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.23.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.24.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.24.0.0")]
 
 internal static class Program
 {
@@ -329,6 +329,13 @@ internal sealed partial class DemoWindow : Form
         if (!mirror) { Controls.Add(new TableIndicator()); RefreshRows(); }
     }
 
+    private void UpdateJournalTitle()
+    {
+        Text = !showBottom.Checked ? "Дежурная таблица" :
+            "Дежурная таблица · Зеркало" + (workspace.Length == 0 ? "" : " · " + workspace) +
+            (viewingSource ? " · Исходные значения · Только чтение" : "");
+    }
+
     private void SetView(bool source)
     {
         if (!EndJournalEdit()) return;
@@ -339,8 +346,7 @@ internal sealed partial class DemoWindow : Form
         localButton.Checked = !source;
         grid.ReadOnly = source;
         grid.Columns["Origin"].ReadOnly = grid.Columns["State"].ReadOnly = true;
-        Text = "Дежурная таблица · Зеркало" + (workspace.Length == 0 ? "" : " · " + workspace) +
-            (source ? " · Исходные значения · Только чтение" : "");
+        UpdateJournalTitle();
         foreach (ToolStripItem item in actions.Items)
             item.Enabled = !source || item.Text == "Копировать строки" || item.Text == "Сохранить" || item.Text == "Журнал" || item.Text == "Копии";
         RefreshRows();
