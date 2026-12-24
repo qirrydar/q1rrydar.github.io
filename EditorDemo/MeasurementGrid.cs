@@ -7,6 +7,8 @@ using System.Windows.Forms;
 // Both Ctrl+C and the copy button call this method. Keep the native HTML for Excel.
 internal sealed class MeasurementGrid : DataGridView
 {
+    internal MeasurementGrid() { DoubleBuffered = true; }
+
     // The view holds references to immutable measurements, not one cell array per row.
     internal readonly System.Collections.Generic.List<Measurement> Records =
         new System.Collections.Generic.List<Measurement>();

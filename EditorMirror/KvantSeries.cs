@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
 using Kvant.Editor;
@@ -68,32 +69,57 @@ internal static partial class KvantBridge
         {"286,545,545,529,510",'9'}, {"1,1,1,1",'-'}, {"2,1",','}
     };
 
-    internal static string ReadNumberCell(Bitmap image, int left, int right, int y, int height)
+    // Reuse two short scan lines for the entire import. Preserve exact pixel comparisons.
+    internal sealed class CellReader
     {
-        if (right <= left || right > image.Width || y + height > image.Height)
-            throw new FormatException("Не видна ячейка. Расширьте окно КВАНТ.");
-        int background = image.GetPixel(left,y).ToArgb();
-        var result = new StringBuilder();
-        var columns = new List<int>();
-        int bits = 0;
-        for (int x = left; x <= right; x++)
+        private readonly int[] pixels = new int[1024];
+        private readonly int[] masks = new int[1024];
+
+        internal string ReadNumberCell(Bitmap image, int left, int right, int y, int height)
         {
-            int mask = 0;
-            if (x != right)
+            int width = right - left;
+            if (left < 0 || width <= 0 || width > pixels.Length || right > image.Width ||
+                y < 0 || height < 1 || height > 31 || y > image.Height - height)
+                throw new FormatException("Не видна ячейка. Расширьте окно КВАНТ.");
+            Array.Clear(masks, 0, width);
+            var data = image.LockBits(new Rectangle(left,y,width,height), ImageLockMode.ReadOnly,
+                image.PixelFormat == PixelFormat.Format32bppRgb ? PixelFormat.Format32bppRgb : PixelFormat.Format32bppArgb);
+            try
+            {
+                int channels = data.PixelFormat == PixelFormat.Format32bppRgb ? 0xFFFFFF : -1;
+                int background = Marshal.ReadInt32(data.Scan0) & channels;
                 for (int dy = 0; dy < height; dy++)
-                    if (image.GetPixel(x,y+dy).ToArgb() != background) mask |= 1 << dy;
-            if (mask != 0) { columns.Add(mask); bits |= mask; continue; }
-            if (columns.Count == 0) continue;
-            int shift = 0;
-            while (((bits >> shift) & 1) == 0) shift++;
-            char digit;
-            if (x == right || !Digits.TryGetValue(String.Join(",", columns.Select(v => v >> shift)), out digit))
-                throw new FormatException("Не распознано число. Проверьте ширину столбцов и масштаб КВАНТ.");
-            result.Append(digit);
-            columns.Clear();
-            bits = 0;
+                {
+                    Marshal.Copy(IntPtr.Add(data.Scan0, dy * data.Stride), pixels, 0, width);
+                    for (int x = 0; x < width; x++)
+                        if ((pixels[x] & channels) != background) masks[x] |= 1 << dy;
+                }
+            }
+            finally { image.UnlockBits(data); }
+            return Decode(width);
         }
-        return result.ToString();
+
+        private string Decode(int width)
+        {
+            var result = new StringBuilder();
+            var columns = new List<int>();
+            int bits = 0;
+            for (int x = 0; x <= width; x++)
+            {
+                int mask = x == width ? 0 : masks[x];
+                if (mask != 0) { columns.Add(mask); bits |= mask; continue; }
+                if (columns.Count == 0) continue;
+                int shift = 0;
+                while (((bits >> shift) & 1) == 0) shift++;
+                char digit;
+                if (x == width || !Digits.TryGetValue(String.Join(",", columns.Select(v => v >> shift)), out digit))
+                    throw new FormatException("Не распознано число. Проверьте ширину столбцов и масштаб КВАНТ.");
+                result.Append(digit);
+                columns.Clear();
+                bits = 0;
+            }
+            return result.ToString();
+        }
     }
 
     private static int[] Borders(Bitmap image, int minimum)
@@ -107,6 +133,7 @@ internal static partial class KvantBridge
 
     internal sealed class SeriesReader
     {
+        private readonly CellReader cells = new CellReader();
         private readonly List<DateTime> stamps = new List<DateTime>();
         private readonly List<double> means = new List<double>();
         private readonly List<string> ordinals = new List<string>();
@@ -155,7 +182,7 @@ internal static partial class KvantBridge
                     using(var main = GridImage(frame,grid,window,top))
                     try
                     {
-                        Func<int,string> cell = i => ReadNumberCell(main,col[i]+1,col[i+1],y,17);
+                        Func<int,string> cell = i => cells.ReadNumberCell(main,col[i]+1,col[i+1],y,17);
                         string day = cell(0), time = cell(1);
                         if (day == "" || time == "") throw new FormatException("Нет даты или времени.");
                         DateTime date = (DateTime)MirrorSource.ParseDate(day,time);
@@ -170,13 +197,13 @@ internal static partial class KvantBridge
             }
         }
 
-        private static double[] ReadDetail(Bitmap lower, int[] info, out int[] numbers)
+        private double[] ReadDetail(Bitmap lower, int[] info, out int[] numbers)
         {
             int[] col = Borders(lower,3);
             int count = info[4] == 0 ? 1 : info[3] - info[4] + 1;
             if (count < 1 || count > (lower.Height - 18)/21 || (info[4] != 0 && info[5] != 1))
                 throw new FormatException("Серия видна не полностью. Увеличьте высоту таблицы определений.");
-            if (info[4] == 0 && (lower.Height < 60 || ReadNumberCell(lower,col[0]+1,col[1],39,20) != ""))
+            if (info[4] == 0 && (lower.Height < 60 || cells.ReadNumberCell(lower,col[0]+1,col[1],39,20) != ""))
                 throw new FormatException("Не удалось проверить длину серии.");
             numbers = new int[count];
             var values = new double[count];
@@ -184,10 +211,10 @@ internal static partial class KvantBridge
             {
                 int y = 18 + j*21;
                 int ordinal;
-                if (!Int32.TryParse(ReadNumberCell(lower,col[0]+1,col[1],y,20),out ordinal))
+                if (!Int32.TryParse(cells.ReadNumberCell(lower,col[0]+1,col[1],y,20),out ordinal))
                     throw new FormatException("Неверная нумерация определений.");
                 numbers[j] = ordinal;
-                values[j] = JournalMath.Number(ReadNumberCell(lower,col[1]+1,col[2],y,20));
+                values[j] = JournalMath.Number(cells.ReadNumberCell(lower,col[1]+1,col[2],y,20));
             }
             return values;
         }

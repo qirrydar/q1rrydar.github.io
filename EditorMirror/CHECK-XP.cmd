@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 set "rc=1"
 set "log=%TEMP%\KvantMirror-check-%RANDOM%-%RANDOM%.txt"
 if exist "%log%" exit /b 1
-echo KvantMirror 0.25 x86 >"%log%"
+echo KvantMirror 0.26 x86 >"%log%"
 ver >>"%log%"
 if not exist "%~dp0KvantMirror.exe" goto missing
 if not exist "%SystemRoot%\Microsoft.NET\Framework\v4.0.30319\clr.dll" goto framework

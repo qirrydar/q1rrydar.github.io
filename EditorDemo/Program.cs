@@ -7,8 +7,8 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.25.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.25.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.26.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.26.0.0")]
 
 internal static class Program
 {
@@ -182,7 +182,7 @@ internal sealed partial class DemoWindow : Form
     private readonly ToolStripButton localButton = new ToolStripButton("Мои правки");
     private readonly ToolStrip actions = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top };
     private readonly Timer sourceTimer = new Timer { Interval = 5000 };
-    private readonly Timer filterTimer = new Timer { Interval = 300 };
+    private readonly Timer filterTimer = new Timer { Interval = 150 };
     private DateTime lastFileCheck, lastWrite;
     private long lastLength = -1;
     private string sourcePath;

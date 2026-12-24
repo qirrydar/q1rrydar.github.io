@@ -179,7 +179,10 @@ internal sealed partial class DemoWindow
             !MirrorSource.KeepLocal(old,old,"Replicates"), "protect manual series on upgrade");
         using (var cell = new Bitmap(8,12))
         {
+            var digits = new KvantBridge.CellReader();
             cell.SetPixel(2,2,Color.Black);
+            Require(digits.ReadNumberCell(cell,1,7,1,10) == "." &&
+                digits.ReadNumberCell(cell,3,7,1,10) == "", "pixel masks and empty cell");
             cell.SetPixel(2,4,Color.Black);
             foreach (Action invalid in new Action[] {
                 () => reader.Record(stamp,3,new[] {1d,3d},new[] {1,2}),
@@ -187,7 +190,7 @@ internal sealed partial class DemoWindow
                 () => reader.Attach(new Measurement[0],ref fields),
                 () => reader.Attach(new[] {old.WithValue("DT",stamp.AddSeconds(1))},ref fields),
                 () => reader.Attach(new[] {old.WithValue("Conc",3d)},ref fields),
-                () => KvantBridge.ReadNumberCell(cell,0,8,0,12)
+                () => digits.ReadNumberCell(cell,0,8,0,12)
             })
             {
                 bool blocked = false;
