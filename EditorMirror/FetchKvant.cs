@@ -7,7 +7,17 @@ using Kvant.Editor;
 
 internal sealed partial class DemoWindow
 {
+    internal bool FetchingJournal { get; private set; }
+
     private void FetchKvant(bool allDates)
+    {
+        if (FetchingJournal) return;
+        FetchingJournal = true;
+        try { ImportJournal(allDates); }
+        finally { FetchingJournal = false; }
+    }
+
+    private void ImportJournal(bool allDates)
     {
         if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
         KvantLaunch.RequireClient(ClientPath);

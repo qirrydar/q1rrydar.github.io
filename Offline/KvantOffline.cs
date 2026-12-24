@@ -106,9 +106,9 @@ internal static class Offline
         return null;
     }
 
-    private static Process Start(string path)
+    private static Process Start(string path, string arguments = "")
     {
-        return Process.Start(new ProcessStartInfo(path)
+        return Process.Start(new ProcessStartInfo(path, arguments)
         {
             WorkingDirectory = Path.GetDirectoryName(path), UseShellExecute = false
         });
@@ -128,10 +128,7 @@ internal static class Offline
                 string mirrorError = null;
                 try
                 {
-                    using (var runningMirror = FindRunning(mirror))
-                    {
-                        if (runningMirror == null) Start(mirror).Dispose();
-                    }
+                    Start(mirror, "--observe \"" + program + "\"").Dispose();
                 }
                 catch (Exception error) { mirrorError = error.Message; }
                 if (assist) FinishOfflineStartup(existing ?? launched, program);

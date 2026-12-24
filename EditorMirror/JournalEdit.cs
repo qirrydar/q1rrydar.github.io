@@ -49,7 +49,7 @@ internal sealed partial class DemoWindow
 
     private void RequireLocal()
     {
-        if (viewingSource) throw new InvalidOperationException("Для изменения локальной копии нажмите «Мои правки» внизу.");
+        if (viewingSource) throw new InvalidOperationException("Для изменения локальной копии нажмите «Вид» → «Мои правки».");
     }
 
     private void UndoLocal()
@@ -172,10 +172,10 @@ internal sealed partial class DemoWindow
             if (row.Get("ManualResult") != null) info = "Ручная правка · пересчёт через меню серии";
             else if (row.Get("IsBlank") != null) info = "Холостой образец";
             else if (row.Get("BlankConc") != null) info = "Холостой · " + row.Get("BlankName") + " (" + FormatValue(row.Get("BlankConc")) + ")";
-            else if (viewingSource) info = "Только чтение · для ввода нажмите «Мои правки»";
+            else if (viewingSource) info = "Только чтение · «Вид» → «Мои правки»";
             else if (row.Get("Replicates") == null) info = "Правый клик → Добавить строку";
         }
-        infoLine.Text = info;
+        if (infoLine.Text != info) { infoLine.Text = info; ArrangeDetails(); }
         hints.SetToolTip(infoLine, info);
     }
 

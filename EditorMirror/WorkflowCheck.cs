@@ -177,6 +177,11 @@ internal sealed partial class DemoWindow
                 test.Show();
                 Application.DoEvents();
                 var journal = test.grid;
+                Require(journal.RowTemplate.Height == 18 && test.series.RowTemplate.Height == 21 &&
+                    journal.RowHeadersWidth == 12 && test.series.Columns["N"].Width == 61,
+                    "classic journal grid dimensions");
+                Require(!KvantBridge.CloseJournal(test.Handle,System.Diagnostics.Process.GetCurrentProcess().Id),
+                    "never dismiss an unrelated window");
                 var columns = journal.Columns.Cast<DataGridViewColumn>().Where(c => c.Visible).OrderBy(c => c.DisplayIndex).ToArray();
                 Require(columns.Select(c => c.HeaderText).SequenceEqual(headers.Split(';')) &&
                     columns.All(c => !c.ReadOnly), "13 editable journal columns");
@@ -190,7 +195,9 @@ internal sealed partial class DemoWindow
                 var toggle = test.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<CheckBox>())
                     .Single(c => c.AccessibleName == "Нижняя панель");
                 var bottom = test.Controls.OfType<StatusStrip>().Single();
-                Require(toggle.Checked && bottom.Visible, "bottom panel visible");
+                Require(!toggle.Checked && !bottom.Visible, "classic journal without status bar");
+                toggle.Checked = true;
+                Require(bottom.Visible, "bottom panel visible");
                 toggle.Checked = false;
                 Require(!bottom.Visible && test.series.Visible && toggle.Visible, "hide only bottom panel");
                 toggle.Checked = true;

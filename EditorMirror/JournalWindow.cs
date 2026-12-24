@@ -26,15 +26,16 @@ internal sealed partial class DemoWindow
             BackColor = SystemColors.Control, TabStop = true, Margin = Padding.Empty };
     }
 
-    private static void JournalStyle(DataGridView table)
+    private void JournalStyle(DataGridView table)
     {
         table.BackgroundColor = SystemColors.Window;
         table.EnableHeadersVisualStyles = false;
         table.RowHeadersVisible = true;
-        table.RowHeadersWidth = 22;
+        table.RowHeadersWidth = 12;
+        table.CellPainting += PaintJournalCell;
         table.RowHeadersWidthSizeMode = DataGridViewRowHeadersWidthSizeMode.DisableResizing;
         table.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-        table.ColumnHeadersHeight = 28;
+        table.ColumnHeadersHeight = 18;
         table.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Raised;
         table.RowHeadersBorderStyle = DataGridViewHeaderBorderStyle.Raised;
         table.ColumnHeadersDefaultCellStyle.BackColor = SystemColors.Control;
@@ -42,7 +43,7 @@ internal sealed partial class DemoWindow
         table.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
         table.BorderStyle = BorderStyle.Fixed3D;
         table.GridColor = Color.FromArgb(196,196,196);
-        table.RowTemplate.Height = 27;
+        table.RowTemplate.Height = 18;
         table.AllowUserToResizeRows = false;
         table.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         table.DefaultCellStyle.SelectionBackColor = SystemColors.Highlight;
@@ -58,14 +59,18 @@ internal sealed partial class DemoWindow
 
     private void ConfigureJournalGrid()
     {
-        Font = new Font("Tahoma", 11f);
+        lettering = new JournalLettering();
+        Font = new Font("Microsoft Sans Serif", 11f, GraphicsUnit.Pixel);
+        ShowIcon = false;
+        MinimizeBox = MaximizeBox = false;
+        MinimumSize = new Size(590, 445);
+        ClientSize = new Size(600, Math.Min(512,Screen.PrimaryScreen.WorkingArea.Height - 44));
         JournalStyle(grid);
         grid.AccessibleName = "Дежурная таблица";
         grid.AllowUserToOrderColumns = false;
-        int[] widths = { 104, 100, 145, 85, 110, 122, 85, 94, 110, 122, 116, 138, 139 };
+        int[] widths = { 65,65,84,51,66,77,53,65,78,73,77,77,82 };
         for (int i = 0; i < widths.Length; i++)
-            grid.Columns[Fields[i]].Width = Math.Max(widths[i], TextRenderer.MeasureText(Titles[i], Font).Width + 12);
-        grid.Columns["DT"].MinimumWidth = 90;
+            grid.Columns[Fields[i]].Width = widths[i];
         grid.ColumnHeaderMouseClick += delegate(object s, DataGridViewCellMouseEventArgs e) {
             if (e.ColumnIndex == grid.Columns["DT"].Index || e.ColumnIndex == grid.Columns["Time"].Index)
             {
@@ -117,9 +122,9 @@ internal sealed partial class DemoWindow
     private void BuildJournal(ToolStrip modes, FlowLayoutPanel filters, ToolStrip sources, StatusStrip bottom)
     {
         SuspendLayout();
-        Padding = new Padding(7, 3, 7, 0);
+        Padding = new Padding(8, 0, 7, 0);
         modes.Visible = actions.Visible = filters.Visible = sources.Visible = false;
-        var bar = new Panel { Dock = DockStyle.Top, Height = 48, AccessibleName = "Команды дежурной таблицы" };
+        var bar = new Panel { Dock = DockStyle.Top, Height = 37, AccessibleName = "Команды дежурной таблицы" };
         var view = Classic("Вид ▾");
         var choose = Classic("Выборка");
         var delete = Classic("Удаление");
@@ -128,22 +133,24 @@ internal sealed partial class DemoWindow
         var quality = Classic("Контроль качества");
         var exit = Classic("Выход");
         var keys = new[] { view, choose, delete, print, excel, quality, exit };
-        int[] widths = { 100,108,108,108,108,171,108 };
+        int[] widths = { 72,72,72,72,72,113,72 };
+        foreach (var button in keys) StyleButton(button,false);
         bar.Controls.AddRange(keys);
-        var showBottom = new CheckBox { Checked = true, AccessibleName = "Нижняя панель",
+        var showBottom = new CheckBox { Checked = false, AccessibleName = "Нижняя панель",
             CheckAlign = ContentAlignment.MiddleCenter };
+        bottom.Visible = false;
         hints.SetToolTip(showBottom, "Показать или скрыть нижнюю панель");
         showBottom.CheckedChanged += delegate { bottom.Visible = showBottom.Checked; };
         bar.Controls.Add(showBottom);
         Action arrange = delegate {
             int available = Math.Max(0, bar.ClientSize.Width - 32);
-            showBottom.SetBounds(available, 2, 32, 34);
+            showBottom.SetBounds(available, 2, 32, 24);
             double scale = Math.Min(1, (double)available / widths.Sum());
             int x = 0;
             for (int i = 0; i < keys.Length; i++)
             {
                 int width = (int)(widths[i] * scale);
-                keys[i].SetBounds(x, 2, width, 34);
+                keys[i].SetBounds(x, 3, width, 22);
                 x += width;
             }
         };
@@ -157,6 +164,7 @@ internal sealed partial class DemoWindow
             item.CheckedChanged += delegate { panel.Visible = item.Checked; };
             menu.Items.Add(item);
         };
+        menu.Items.Add("Получить всё из КВАНТ", null, delegate { Run(() => FetchKvant(true)); });
         toggle("КВАНТ и импорт", sources);
         toggle("Правка, копии и журнал", actions);
         toggle("Сравнение с источником", modes);
@@ -236,9 +244,10 @@ internal sealed partial class DemoWindow
         series.AllowUserToAddRows = series.AllowUserToDeleteRows = false;
         series.Columns.Add("N", "N");
         series.Columns[0].ReadOnly = true;
-        series.Columns[0].Width = 85;
+        series.RowTemplate.Height = 21;
+        series.Columns[0].Width = 61;
         series.Columns.Add("Value", "Концентрация");
-        series.Columns[1].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        series.Columns[1].Width = 154;
         foreach (DataGridViewColumn c in series.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
         series.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         series.AccessibleName = "Параллельные определения";
@@ -257,9 +266,12 @@ internal sealed partial class DemoWindow
         series.ContextMenuStrip.Items.Add("Пересчитать по серии", null, delegate { Run(Recalculate); });
         series.ContextMenuStrip.Items.Add("Скопировать значения", null, delegate { Run(CopySeries); });
         series.ContextMenuStrip.Items.Add("Отчёт для нескольких проб…", null, delegate { Run(() => LoadSeriesReport(0)); });
-        var bold = new Font(Font, FontStyle.Bold);
+        var detailFont = new Font("Microsoft Sans Serif", 13f, GraphicsUnit.Pixel);
+        series.Font = detailFont;
+        var bold = new Font(detailFont, FontStyle.Bold);
         seriesTitle.Font = blanks.Font = prep.Font = bold;
-        markBlank.Font = attachBlank.Font = blankList.Font = prepare.Font = Font;
+        markBlank.Font = attachBlank.Font = blankList.Font = prepare.Font = detailFont;
+        foreach (var button in new[] { markBlank,attachBlank,blankList,prepare }) StyleButton(button,true);
         blanks.Controls.AddRange(new Control[] { markBlank, attachBlank, blankList });
         markBlank.Click += delegate { Run(DefineBlank); };
         attachBlank.Click += delegate { Run(AttachBlank); };
@@ -268,7 +280,8 @@ internal sealed partial class DemoWindow
         prep.Controls.Add(prepare);
         for (int i = 0; i < factors.Length; i++)
         {
-            factorLabels[i].Font = factors[i].Font = Font;
+            factorLabels[i].Font = factors[i].Font = detailFont;
+            factors[i].AutoSize = false;
             factors[i].ReadOnly = true;
             factors[i].BackColor = SystemColors.Window;
             factors[i].AccessibleName = factorLabels[i].Text;
@@ -283,7 +296,7 @@ internal sealed partial class DemoWindow
 
     private void LayoutDetails()
     {
-        lower.Height = Math.Min(304, Math.Max(224, (int)(ClientSize.Height * 0.39)));
+        lower.Height = Math.Min(262, Math.Max(202, (int)(ClientSize.Height * 0.395)));
         ArrangeDetails();
     }
 
@@ -291,22 +304,21 @@ internal sealed partial class DemoWindow
     {
         int w = lower.ClientSize.Width;
         if (w < 400) return;
-        int h = lower.ClientSize.Height, x = (int)(w * 0.46), right = w - x;
-        int blankHeight = h < 265 ? 72 : 86;
-        seriesTitle.Location = new Point(0, 10);
-        series.SetBounds(0, 38, x - 18, h - 68);
-        infoLine.SetBounds(0, h - 30, x - 4, 28);
-        blanks.SetBounds(x, 6, right, blankHeight);
-        int bw = (right - 36) / 3;
+        int h = lower.ClientSize.Height, x = (int)Math.Round(w * 272.0 / 585), right = w - x;
+        seriesTitle.Location = new Point(0, 7);
+        series.SetBounds(0, 31, x - 15, h - (infoLine.Text.Length == 0 ? 41 : 53));
+        infoLine.SetBounds(0, h - 22, x - 4, 20);
+        blanks.SetBounds(x, 7, right, 57);
+        int bw = (right - 46) / 3;
         for (int i = 0; i < 3; i++)
-            blanks.Controls[i].SetBounds(10 + i * (bw + 8), 27, bw, 33);
-        prep.SetBounds(x, blankHeight + 8, right, h - blankHeight - 12);
-        int step = Math.Max(25, Math.Min(36, (prep.Height - 61) / 3));
+            blanks.Controls[i].SetBounds(16 + i * (bw + 7), 20, bw, 25);
+        prep.SetBounds(x, 63, right, h - 73);
+        int step = Math.Min(34, (prep.Height - 57) / 3);
         for (int i = 0; i < factors.Length; i++)
         {
-            factorLabels[i].SetBounds(12, 24 + i * step, right - 153, 23);
-            factors[i].SetBounds(right - 138, 22 + i * step, 120, 25);
+            factorLabels[i].SetBounds(8, 24 + i * step, right - 118, 20);
+            factors[i].SetBounds(right - 105, 24 + i * step, 81, 24);
         }
-        prepare.SetBounds((right - 132) / 2, prep.Height - 37, 132, 30);
+        prepare.SetBounds((right - 89) / 2, prep.Height - 33, 89, 25);
     }
 }

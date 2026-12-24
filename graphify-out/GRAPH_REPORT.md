@@ -1,88 +1,87 @@
-# Graph Report - квант-2а  (2026-12-23)
+# Graph Report - квант-2а  (2026-12-24)
 
 ## Corpus Check
-- 46 files · ~49,172 words
+- 48 files · ~50,793 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 13 file(s) not represented in the graph (top: .exe 3, .cmd 3, .zip 3)
 
 ## Summary
-- 641 nodes · 2048 edges · 23 communities (14 shown, 9 thin omitted)
-- Extraction: 88% EXTRACTED · 12% INFERRED · 0% AMBIGUOUS · INFERRED: 238 edges (avg confidence: 0.85)
+- 668 nodes · 2149 edges · 24 communities (14 shown, 10 thin omitted)
+- Extraction: 88% EXTRACTED · 12% INFERRED · 0% AMBIGUOUS · INFERRED: 262 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `99c728d1`
+- Built from commit: `5b21bdb8`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - DemoWindow
 - IntPtr
-- EditorSession
+- KvantLaunch
 - system
 - Measurement
-- EditorSession
+- DemoTableFile
 - read_copy.py
-- TableIndicator
+- DemoWindow.ConfigureJournalGrid
 - Что собрать на компьютере КВАНТ-2А
 - Проверка формата FreeMeasures
 - Совместный запуск КВАНТ-2А и KvantMirror
 - Offline
 - Как КВАНТ-2А открывает дежурную таблицу
-- ExcelExport.Read
-- Measurement
+- TableIndicator
 - DemoWindow.BuildJournal
 - Как продолжить работу над KvantMirror
-- ExportTable
+- DemoWindow.CheckExcel
 
 ## God Nodes (most connected - your core abstractions)
-1. `DemoWindow` - 168 edges
+1. `DemoWindow` - 175 edges
 2. `KvantBridge` - 42 edges
 3. `Measurement` - 34 edges
 4. `DemoTableFile` - 31 edges
 5. `EditorSession` - 27 edges
 6. `BdeSource` - 23 edges
-7. `ImportPreview` - 21 edges
-8. `KvantLaunch` - 19 edges
+7. `KvantLaunch` - 21 edges
+8. `ImportPreview` - 21 edges
 9. `ImportMatch` - 18 edges
-10. `ExportTable` - 16 edges
+10. `JournalLettering` - 16 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `Ядро редактора` --references--> `EditorSession`  [INFERRED]
   README.md → EditorCore/EditorSession.cs
 - `Ядро редактора` --references--> `Measurement`  [INFERRED]
   README.md → EditorCore/Measurement.cs
+- `DemoWindow` --references--> `JournalLettering`  [EXTRACTED]
+  EditorDemo/Program.cs → EditorMirror/ClassicJournal.cs
+- `DemoWindow` --defines--> `FetchingJournal`  [EXTRACTED]
+  EditorDemo/Program.cs → EditorMirror/FetchKvant.cs
 - `DemoWindow` --defines--> `EditingJournal`  [EXTRACTED]
   EditorDemo/Program.cs → EditorMirror/JournalEdit.cs
-- `DemoWindow` --defines--> `OutputMode`  [EXTRACTED]
-  EditorDemo/Program.cs → EditorMirror/JournalOutput.cs
-- `DemoWindow` --defines--> `FirstJournalColumn`  [EXTRACTED]
-  EditorDemo/Program.cs → EditorMirror/JournalWindow.cs
 
 ## Import Cycles
 - None detected.
 
-## Communities (23 total, 9 thin omitted)
+## Communities (24 total, 10 thin omitted)
 
 ### Community 0 - "DemoWindow"
 Cohesion: 0.07
-Nodes (7): DemoWindow, IsDirty, WatchFile, EditingJournal, OutputMode, FirstJournalColumn, ClientPath
+Nodes (8): DemoWindow, IsDirty, WatchFile, FetchingJournal, EditingJournal, OutputMode, FirstJournalColumn, ClientPath
 
 ### Community 1 - "IntPtr"
 Cohesion: 0.06
-Nodes (10): BdeSource, KvantBridge, Visitor, KvantLaunch, Visitor, KvantBridge, SeriesReader, Count (+2 more)
+Nodes (11): BdeSource, JournalLettering, KvantBridge, KvantBridge, Visitor, KvantBridge, SeriesReader, Count (+3 more)
 
-### Community 2 - "EditorSession"
-Cohesion: 0.09
-Nodes (8): DemoTableFile, Session, SourceChanged, SourceRows, Program, ExportMap, CheckDirect, CheckExcelDesktop
+### Community 2 - "KvantLaunch"
+Cohesion: 0.13
+Nodes (3): Program, KvantLaunch, Visitor
 
 ### Community 4 - "Measurement"
-Cohesion: 0.11
-Nodes (5): ImportMatch, Choose, ImportPreview, MirrorSource, CompareFixture
+Cohesion: 0.06
+Nodes (10): Measurement, Element, Id, Name, Timestamp, ImportMatch, Choose, ImportPreview (+2 more)
 
-### Community 5 - "EditorSession"
-Cohesion: 0.12
-Nodes (13): AuditEntry, Changes, Reason, UtcTime, EditorSession, Audit, CanUndo, ChangedCount (+5 more)
+### Community 5 - "DemoTableFile"
+Cohesion: 0.07
+Nodes (17): DemoTableFile, Session, SourceChanged, SourceRows, AuditEntry, Changes, Reason, UtcTime (+9 more)
 
 ### Community 7 - "read_copy.py"
 Cohesion: 0.20
@@ -104,41 +103,41 @@ Nodes (7): Offline, Callback, WindowState, Dialog, Main, Splash, Waiting
 Cohesion: 0.33
 Nodes (5): Где находится таблица, Как КВАНТ-2А открывает дежурную таблицу, Почему открытый журнал не даёт доступ другому приложению, Что проверено в работающей копии, Что это означает для зеркала
 
-### Community 20 - "Measurement"
-Cohesion: 0.07
-Nodes (7): Measurement, Element, Id, Name, Timestamp, MeasurementGrid, JournalMath
+### Community 17 - "TableIndicator"
+Cohesion: 0.13
+Nodes (3): TableIndicator, ParadoxCopy, CheckDirect
 
 ### Community 21 - "DemoWindow.BuildJournal"
-Cohesion: 0.12
+Cohesion: 0.17
 Nodes (3): EditPrompt, Reason, Value
 
 ### Community 22 - "Как продолжить работу над KvantMirror"
 Cohesion: 0.11
-Nodes (16): Автоматические серии 0.17, Где смотреть код, Дежурная таблица 0.15, Как продолжить работу над KvantMirror, Новое в 0.16, Сборка и следующая проверка, Сопоставление без ID в 0.18, Состояние на 23 декабря 2026 года (+8 more)
+Nodes (16): Автоматические серии 0.17, Где смотреть код, Дежурная таблица 0.15, Как продолжить работу над KvantMirror, Новое в 0.16, Сборка и следующая проверка, Сопоставление без ID в 0.18, Состояние на 24 декабря 2026 года (+8 more)
 
-### Community 25 - "ExportTable"
-Cohesion: 0.13
-Nodes (3): ExcelSelection, ExportLine, ExportTable
+### Community 25 - "DemoWindow.CheckExcel"
+Cohesion: 0.08
+Nodes (6): ExcelExport, ExcelSelection, ExportLine, ExportMap, ExportTable, CheckExcelDesktop
 
 ## Knowledge Gaps
-- **26 isolated node(s):** `WatchFile`, `IsDirty`, `EditingJournal`, `FirstJournalColumn`, `OutputMode` (+21 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 107 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **9 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **27 isolated node(s):** `WatchFile`, `IsDirty`, `FetchingJournal`, `EditingJournal`, `FirstJournalColumn` (+22 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 110 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **10 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `DemoWindow` connect `DemoWindow` to `EditorSession`, `system`, `Measurement`, `EditorSession`, `DemoWindow.ValidateReplicate`, `TableIndicator`, `ExcelExport.Read`, `DemoWindow.Run`, `Measurement`, `DemoWindow.BuildJournal`, `DemoWindow.CheckExcel`, `ExportTable`?**
-  _High betweenness centrality (0.376) - this node is a cross-community bridge._
-- **What connects `WatchFile`, `IsDirty`, `EditingJournal` to the rest of the system?**
-  _26 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Why does `DemoWindow` connect `DemoWindow` to `IntPtr`, `KvantLaunch`, `system`, `Measurement`, `DemoTableFile`, `DemoWindow.ValidateReplicate`, `DemoWindow.ConfigureJournalGrid`, `DemoWindow.OpenExport`, `TableIndicator`, `DemoWindow.DemoWindow`, `DemoWindow.LoadDetails`, `DemoWindow.BuildJournal`, `DemoWindow.CheckWorkflow`, `DemoWindow.CheckExcel`?**
+  _High betweenness centrality (0.407) - this node is a cross-community bridge._
+- **Are the 2 inferred relationships involving `DemoWindow` (e.g. with `KvantLaunch.WatchJournal()` and `CheckDirect.Main()`) actually correct?**
+  _`DemoWindow` has 2 INFERRED edges - model-reasoned connections that need verification._
+- **What connects `WatchFile`, `IsDirty`, `FetchingJournal` to the rest of the system?**
+  _27 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `DemoWindow` be split into smaller, more focused modules?**
-  _Cohesion score 0.06871035940803383 - nodes in this community are weakly interconnected._
-- **Why does `Measurement` connect `Measurement` to `DemoWindow`, `EditorSession`, `system`, `Measurement`, `EditorSession`, `DemoWindow.BuildJournal`, `Как продолжить работу над KvantMirror`?**
-  _High betweenness centrality (0.081) - this node is a cross-community bridge._
+  _Cohesion score 0.06666666666666667 - nodes in this community are weakly interconnected._
+- **Why does `Measurement` connect `Measurement` to `DemoWindow`, `system`, `DemoTableFile`, `DemoWindow.BuildJournal`, `Как продолжить работу над KvantMirror`, `DemoWindow.CheckWorkflow`?**
+  _High betweenness centrality (0.078) - this node is a cross-community bridge._
 - **Should `IntPtr` be split into smaller, more focused modules?**
-  _Cohesion score 0.057513348588863464 - nodes in this community are weakly interconnected._
-- **Why does `Ядро редактора` connect `Как продолжить работу над KvantMirror` to `Measurement`, `EditorSession`?**
-  _High betweenness centrality (0.051) - this node is a cross-community bridge._
-- **Should `EditorSession` be split into smaller, more focused modules?**
-  _Cohesion score 0.08784313725490196 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.05693176879617558 - nodes in this community are weakly interconnected._
+- **Why does `JournalLettering` connect `IntPtr` to `DemoWindow`, `DemoWindow.ConfigureJournalGrid`, `system`?**
+  _High betweenness centrality (0.072) - this node is a cross-community bridge._

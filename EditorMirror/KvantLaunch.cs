@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.VisualBasic;
 
-internal static class KvantLaunch
+internal static partial class KvantLaunch
 {
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr w);
@@ -158,7 +158,7 @@ internal sealed partial class DemoWindow
         KvantLaunch.WriteShortcut(link, selected);
         BindClient(selected);
         MessageBox.Show(this, "На рабочем столе создан ярлык «" + Path.GetFileNameWithoutExtension(link) +
-            "».\n\n" + selected + "\n\nОставьте папку зеркала на месте. Запуск открывает основную таблицу. " +
+            "».\n\n" + selected + "\n\nЗакройте отдельное зеркало и запускайте КВАНТ этим ярлыком. Откройте «Журналы» → «Дежурная таблица». " +
             "После завершения измерений нажмите «Получить всё из КВАНТ».", "Совместный запуск");
     }
 
@@ -171,7 +171,7 @@ internal sealed partial class DemoWindow
         client.DropDownItems.Add("Создать ярлык «КВАНТ + зеркало»…", null, delegate { Run(CreateJointShortcut); });
         client.DropDownItems.Add("Как перенести измерения?", null, delegate {
             MessageBox.Show(this, "1. Дождитесь окончания измерений и закройте диалоги КВАНТ.\n" +
-                "2. Вернитесь в зеркало через Alt+Tab. Нажмите «Получить всё из КВАНТ». Это изменит фильтры и выделение. " +
+                "2. Откройте «Журналы» → «Дежурная таблица». Выберите «Вид» → «Получить всё из КВАНТ». Это изменит фильтры и выделение. " +
                 "Дождитесь чтения параллельных определений. Не перемещайте окно КВАНТ и не меняйте строку.\n" +
                 "3. Сверьте количество строк и определений и подтвердите импорт. Изменения сохраняются только в зеркале.\n\n" +
                 "«Только текущая выборка» сохраняет фильтры. Эта команда и «Лист Excel» переносят только содержимое выгрузки.",

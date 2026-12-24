@@ -7,11 +7,26 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.19.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.19.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.20.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.20.0.0")]
 
 internal static class Program
 {
+    internal static DemoTableFile OpenTable(string path, bool mirror)
+    {
+        return File.Exists(path) || File.Exists(path + ".bak") ?
+            DemoTableFile.OpenOrRecover(path, damaged => MessageBox.Show(
+                (damaged == null ? "Таблица не найдена." : "Таблица повреждена. Сохраним повреждённый файл отдельно.\n" + damaged) +
+                "\n\nВосстановить предыдущую версию из файла\n" + path + ".bak?\nПоследних изменений в ней может не быть.",
+                "Восстановление таблицы", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes) :
+            DemoTableFile.Create(path, mirror ? new Measurement[0] : new[] {
+                Example(1, new DateTime(2026, 12, 9, 8, 30, 0), "Cu", 1.2345678901234567),
+                Example(2, new DateTime(2026, 12, 10, 14, 15, 0), "Fe", 2.5),
+                Example(3, new DateTime(2026, 12, 10, 9, 10, 0), "Cu", 0.125)
+            });
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -25,7 +40,7 @@ internal static class Program
         bool mirror = checkMirror;
 #endif
         bool trial = mirror && args.Length == 1 && args[0] == "--trial";
-        bool together = mirror && args.Length == 2 && args[0] == "--together";
+        bool together = mirror && args.Length == 2 && (args[0] == "--together" || args[0] == "--observe");
         string instance = trial ? "KvantMirror.Trial" : "KvantMirror.Main";
         System.Threading.Mutex gate = null;
         bool openCopy = mirror && args.Length == 1 &&
@@ -33,18 +48,19 @@ internal static class Program
         string path = null;
         try
         {
-            if (mirror && (args.Length == 0 || trial || together))
+            if (together)
+            {
+                KvantLaunch.WatchJournal(args[1],args[0] == "--together",Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"KvantMirror","Table.kvantdemo"));
+                return 0;
+            }
+            if (mirror && (args.Length == 0 || trial))
             {
                 bool first;
                 gate = new System.Threading.Mutex(false, @"Local\" + instance, out first);
                 if (!first)
                 {
-                    KvantLaunch.RestoreMirror(instance, together ? args[1] : null);
-                    if (together)
-                    {
-                        KvantLaunch.ShowClient(args[1], true);
-                        KvantLaunch.RestoreMirror(instance);
-                    }
+                    KvantLaunch.RestoreMirror(instance);
                     return 0;
                 }
             }
@@ -64,17 +80,7 @@ internal static class Program
             }
             else path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Учебная таблица.kvantdemo");
 
-            DemoTableFile table = File.Exists(path) || File.Exists(path + ".bak") ?
-                DemoTableFile.OpenOrRecover(path, damaged => MessageBox.Show(
-                    (damaged == null ? "Таблица не найдена." : "Таблица повреждена. Сохраним повреждённый файл отдельно.\n" + damaged) +
-                    "\n\nВосстановить предыдущую версию из файла\n" + path + ".bak?\nПоследних изменений в ней может не быть.",
-                    "Восстановление таблицы", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                    MessageBoxDefaultButton.Button2) == DialogResult.Yes) :
-                DemoTableFile.Create(path, mirror ? new Measurement[0] : new[] {
-                    Example(1, new DateTime(2026, 12, 9, 8, 30, 0), "Cu", 1.2345678901234567),
-                    Example(2, new DateTime(2026, 12, 10, 14, 15, 0), "Fe", 2.5),
-                    Example(3, new DateTime(2026, 12, 10, 9, 10, 0), "Cu", 0.125)
-                });
+            DemoTableFile table = OpenTable(path,mirror);
             if (table == null) return 0;
             using (var window = new DemoWindow(path, table, mirror, trial ? "ПРОВЕРКА" : openCopy ? Path.GetFileName(path) : ""))
             {
@@ -102,12 +108,6 @@ internal static class Program
                 }
                 if (gate != null) window.Shown += delegate { window.ResumeWatch(); };
                 if (gate != null) window.Shown += delegate { KvantLaunch.SetProp(window.Handle, instance, new IntPtr(1)); };
-                if (together)
-                {
-                    window.BindClient(args[1]);
-                    try { KvantLaunch.ShowClient(args[1], true); }
-                    catch (Exception error) { MessageBox.Show(error.Message, "Совместный запуск · Зеркало доступно отдельно"); }
-                }
                 if (mirror && args.Length == 1 && !openCopy && !trial) window.Shown += delegate { window.OpenExport(Path.GetFullPath(args[0])); };
                 Application.Run(window);
             }
@@ -314,8 +314,8 @@ internal sealed partial class DemoWindow : Form
         localButton.Checked = !source;
         grid.ReadOnly = source;
         grid.Columns["Origin"].ReadOnly = grid.Columns["State"].ReadOnly = true;
-        Text = "Дежурная таблица · KvantMirror 0.19" + (workspace.Length == 0 ? "" : " · " + workspace) +
-            (source ? " · Исходные значения · Только чтение" : " · Мои правки");
+        Text = "Дежурная таблица · Зеркало" + (workspace.Length == 0 ? "" : " · " + workspace) +
+            (source ? " · Исходные значения · Только чтение" : "");
         foreach (ToolStripItem item in actions.Items)
             item.Enabled = !source || item.Text == "Копировать строки" || item.Text == "Сохранить" || item.Text == "Журнал" || item.Text == "Копии";
         RefreshRows();
@@ -982,6 +982,7 @@ internal sealed partial class DemoWindow : Form
             sourceTimer.Dispose();
             filterTimer.Dispose();
             hints.Dispose();
+            if (lettering != null) { lettering.Dispose(); lettering = null; }
             if (database != null) database.Dispose();
         }
         base.Dispose(disposing);
