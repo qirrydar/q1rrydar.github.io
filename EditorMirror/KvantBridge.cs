@@ -101,9 +101,9 @@ internal static partial class KvantBridge
         return mask;
     }
 
-    private static void Send(IntPtr w, int message, IntPtr arg, IntPtr data)
+    private static void Send(int pid, IntPtr w, int message, IntPtr arg, IntPtr data)
     {
-        if (!PostMessage(w, message, arg, data)) throw new InvalidOperationException("КВАНТ не принял команду.");
+        if (Pid(w) != pid || !PostMessage(w, message, arg, data)) throw new InvalidOperationException("КВАНТ не принял команду.");
     }
 
     private static IntPtr MenuFor(int pid)
@@ -116,14 +116,14 @@ internal static partial class KvantBridge
         if (Pid(bar) != pid || !IsWindowVisible(bar) || MenuFor(pid) != IntPtr.Zero || !KnownToolbar(bar))
             throw new InvalidOperationException("Панель КВАНТ изменилась. Используйте ручной экспорт и «Лист Excel».");
         var point = new IntPtr(x + (13 << 16));
-        Send(bar, 513, new IntPtr(1), point);
-        Send(bar, 514, IntPtr.Zero, point);
+        Send(pid, bar, 513, new IntPtr(1), point);
+        Send(pid, bar, 514, IntPtr.Zero, point);
     }
 
-    private static IntPtr Request(IntPtr window, int message)
+    private static IntPtr Request(int pid, IntPtr window, int message)
     {
         IntPtr result;
-        if (SendMessageTimeout(window, message, IntPtr.Zero, IntPtr.Zero, 2, 700, out result) == IntPtr.Zero)
+        if (Pid(window) != pid || SendMessageTimeout(window, message, IntPtr.Zero, IntPtr.Zero, 2, 700, out result) == IntPtr.Zero)
             throw new InvalidOperationException("Окно КВАНТ не отвечает.");
         return result;
     }
@@ -153,19 +153,19 @@ internal static partial class KvantBridge
         throw new InvalidOperationException("Не найдено меню КВАНТ. Выделите образцы и нажмите Excel вручную.");
     }
 
-    private static void Choose(IntPtr popup, IntPtr menu, int index)
+    private static void Choose(int pid, IntPtr popup, IntPtr menu, int index)
     {
         if (index >= 0)
         {
-            for (int i = 0; i <= index; i++) Send(popup, 256, new IntPtr(40), IntPtr.Zero);
+            for (int i = 0; i <= index; i++) Send(pid, popup, 256, new IntPtr(40), IntPtr.Zero);
             for (int i = 0; i < 15 && (GetMenuState(menu,index,1024) & 128) == 0; i++) Thread.Sleep(30);
-            if (!IsWindowVisible(popup) || Request(popup,0x1e1) != menu || (GetMenuState(menu,index,1024) & 131) != 128)
+            if (!IsWindowVisible(popup) || Request(pid, popup,0x1e1) != menu || (GetMenuState(menu,index,1024) & 131) != 128)
             {
-                if (IsWindowVisible(popup)) Send(popup, 256, new IntPtr(27), IntPtr.Zero);
+                if (IsWindowVisible(popup)) Send(pid, popup, 256, new IntPtr(27), IntPtr.Zero);
                 throw new InvalidOperationException("Нужная команда КВАНТ не выделена. Используйте ручной экспорт.");
             }
         }
-        Send(popup, 256, new IntPtr(index < 0 ? 27 : 13), IntPtr.Zero);
+        Send(pid, popup, 256, new IntPtr(index < 0 ? 27 : 13), IntPtr.Zero);
         for (int i = 0; i < 40 && IsWindowVisible(popup); i++) Thread.Sleep(50);
         if (IsWindowVisible(popup)) throw new InvalidOperationException("Меню КВАНТ не закрылось.");
         Thread.Sleep(100);
@@ -180,23 +180,23 @@ internal static partial class KvantBridge
         for (;;)
         {
             ToolbarClick(bar, pid, 48);
-            IntPtr popup = WaitForMenu(pid), menu = Request(popup, 0x1e1);
+            IntPtr popup = WaitForMenu(pid), menu = Request(pid, popup, 0x1e1);
             int next = -1;
             for (int i = 1; i <= fields.Length; i++)
             {
                 if (MenuTitle(menu,i) != fields[i-1])
                 {
-                    Choose(popup, menu, -1);
+                    Choose(pid, popup, menu, -1);
                     throw new InvalidOperationException("Меню «Вид» отличается от проверенной версии. Выполните выгрузку вручную.");
                 }
                 if (next < 0 && (GetMenuState(menu,i,1024) & 8) == 0) next = i;
             }
             if (next >= 0 && next <= previous)
             {
-                Choose(popup, menu, -1);
+                Choose(pid, popup, menu, -1);
                 throw new InvalidOperationException("Не удалось включить столбцы «Время» и «абс. СКО». Проверьте меню «Вид».");
             }
-            Choose(popup, menu, next);
+            Choose(pid, popup, menu, next);
             if (next < 0) return;
             previous = next;
         }
@@ -220,11 +220,11 @@ internal static partial class KvantBridge
         foreach (var name in names)
         {
             int target = name == names[0] ? 1 : 0;
-            if (Request(checks[name],240).ToInt32() != target) Request(checks[name],245);
-            if (Request(checks[name],240).ToInt32() != target)
+            if (Request(pid, checks[name],240).ToInt32() != target) Request(pid, checks[name],245);
+            if (Request(pid, checks[name],240).ToInt32() != target)
                 throw new InvalidOperationException("Проверьте настройки в окне «Выборка».");
         }
-        Send(ok,245,IntPtr.Zero,IntPtr.Zero);
+        Send(pid, ok,245,IntPtr.Zero,IntPtr.Zero);
         for(int i=0;i<80 && IsWindowVisible(query);i++) Thread.Sleep(50);
         if(IsWindowVisible(query)) throw new InvalidOperationException("КВАНТ не завершил выборку.");
     }
@@ -232,22 +232,21 @@ internal static partial class KvantBridge
     private static void SelectRows(IntPtr grid, int pid)
     {
         if (MenuFor(pid) != IntPtr.Zero) throw new InvalidOperationException("Закройте меню КВАНТ и повторите.");
-        Send(grid, 0x7B, grid, new IntPtr(-1));
-        IntPtr popup = WaitForMenu(pid), menu = Request(popup, 0x1e1);
+        Send(pid, grid, 0x7B, grid, new IntPtr(-1));
+        IntPtr popup = WaitForMenu(pid), menu = Request(pid, popup, 0x1e1);
         if (GetMenuItemCount(menu) != 1 || MenuTitle(menu,0) != "выделить все образцы")
         {
-            Choose(popup, menu, -1);
+            Choose(pid, popup, menu, -1);
             throw new InvalidOperationException("Не распознано меню выбора образцов. Выделите строки вручную и нажмите Excel.");
         }
-        Choose(popup, menu, 0);
+        Choose(pid, popup, menu, 0);
     }
 
-    private static void OpenJournal()
+    private static void OpenJournal(int pid)
     {
-        var main = Windows("TMainForm", IntPtr.Zero).Where(w => Caption(w) == "Квант-2А" &&
+        var main = Windows("TMainForm", IntPtr.Zero).Where(w => Pid(w) == pid && Caption(w) == "Квант-2А" &&
             IsWindowEnabled(w) && !IsIconic(w)).ToArray();
         if (main.Length != 1) return;
-        int pid = Pid(main[0]);
         using (var proc = Process.GetProcessById(pid))
             if (!String.Equals(proc.ProcessName, "kvant4", StringComparison.OrdinalIgnoreCase)) return;
         IntPtr menu = GetMenu(main[0]);
@@ -260,7 +259,7 @@ internal static partial class KvantBridge
                 if (MenuTitle(sub,j).Replace("&","") != "Дежурная таблица" || (GetMenuState(sub,j,1024) & 3) != 0) continue;
                 int id = GetMenuItemID(sub,j);
                 if (id <= 0 || MenuFor(pid) != IntPtr.Zero) return;
-                Send(main[0], 273, new IntPtr(id), IntPtr.Zero);
+                Send(pid, main[0], 273, new IntPtr(id), IntPtr.Zero);
                 for (int k = 0; k < 50; k++)
                 {
                     Thread.Sleep(100);
@@ -275,26 +274,25 @@ internal static partial class KvantBridge
         }
     }
 
-    internal static HashSet<int> Start(bool allDates, SeriesReader reader, Action<int,int> progress)
+    internal static HashSet<int> Start(int pid, bool allDates, SeriesReader reader, Action<int,int> progress)
     {
-        if (allDates && Windows("TTFreeMeasureForm", IntPtr.Zero).Count == 0) OpenJournal();
-        var forms = Windows("TTFreeMeasureForm", IntPtr.Zero).Where(IsJournal).ToArray();
-        if (forms.Length != 1) throw new InvalidOperationException("Откройте в одном окне КВАНТ «Журналы» → «Дежурная таблица». Проверьте «Выборку» и включите в «Вид» время и абсолютное СКО.");
-        var form = forms[0];
-        int pid = Pid(form);
+        if (allDates && Windows("TTFreeMeasureForm", IntPtr.Zero).All(w => Pid(w) != pid)) OpenJournal(pid);
+        var form = JournalFor(pid);
+        if (!JournalReady(form,pid))
+            throw new InvalidOperationException("Откройте в одном окне КВАНТ «Журналы» → «Дежурная таблица» и закройте диалоги.");
         var bars = Windows("TToolBar", form);
         var grids = Windows("TNewDBGrid", form);
-        if (bars.Count != 1 || grids.Count != 1 || !KnownToolbar(bars[0]))
+        if (bars.Count != 1 || grids.Count != 1 || Pid(bars[0]) != pid || Pid(grids[0]) != pid || !KnownToolbar(bars[0]))
             throw new InvalidOperationException("Не удалось проверить кнопку Excel. В КВАНТ выделите нужные образцы и нажмите Excel. В зеркале выберите «Лист Excel».");
         if (Type.GetTypeFromProgID("Excel.Application") == null)
             throw new InvalidOperationException("Для экспорта требуется установленный Microsoft Excel.");
         ShowColumns(bars[0], pid);
         if (allDates) AllDates(bars[0], pid);
-        if (!IsJournal(form)) throw new InvalidOperationException("Закройте диалоговые окна КВАНТ.");
-        if (reader != null) reader.Capture(form,grids[0],progress);
+        if (Pid(form) != pid || !IsJournal(form)) throw new InvalidOperationException("Закройте диалоговые окна КВАНТ.");
+        if (reader != null) reader.Capture(pid,form,grids[0],progress);
         progress(0,0);
         SelectRows(grids[0], pid);
-        if (!IsJournal(form) || Pid(bars[0]) != pid || !KnownToolbar(bars[0]))
+        if (Pid(form) != pid || !IsJournal(form) || Pid(bars[0]) != pid || !KnownToolbar(bars[0]))
             throw new InvalidOperationException("Окно КВАНТ изменилось. Экспорт остановлен.");
         var previous = new HashSet<int>();
         foreach (var proc in Process.GetProcessesByName("EXCEL")) using (proc) previous.Add(proc.Id);
@@ -310,7 +308,7 @@ internal static partial class KvantBridge
         using (var process = Process.GetProcessById(Pid(windows[0])))
             if (!String.Equals(process.ProcessName, "EXCEL", StringComparison.OrdinalIgnoreCase)) return null;
         var grid = Windows("EXCEL7", windows[0]).FirstOrDefault();
-        if (grid == IntPtr.Zero) return null;
+        if (grid == IntPtr.Zero || Pid(grid) != Pid(windows[0])) return null;
         var iid = new Guid("00020400-0000-0000-C000-000000000046");
         object window;
         if (AccessibleObjectFromWindow(grid, 0xFFFFFFF0, ref iid, out window) != 0 || window == null) return null;

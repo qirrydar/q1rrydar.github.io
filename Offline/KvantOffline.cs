@@ -48,6 +48,8 @@ internal static class Offline
         {
             UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true
         };
+        info.WorkingDirectory = Path.GetDirectoryName(info.FileName);
+        using (LaunchSafety.Verified(info.FileName, "A48A18B5001CD4E5FBBE8A9881638BBF0B55C044E1A9FC05094B85928CA5A554"))
         using (var tool = Process.Start(info))
         {
             if (!tool.WaitForExit(5000) || tool.ExitCode != 0 ||
@@ -86,49 +88,23 @@ internal static class Offline
         }
     }
 
-    private static Process FindRunning(string path)
-    {
-        int session;
-        using (var self = Process.GetCurrentProcess()) session = self.SessionId;
-        foreach (Process candidate in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path)))
-        {
-            try
-            {
-                if (candidate.SessionId != session || candidate.HasExited) continue;
-                if (String.Equals(candidate.MainModule.FileName, path, StringComparison.OrdinalIgnoreCase))
-                    return Process.GetProcessById(candidate.Id);
-                if (candidate.ProcessName.Equals("kvant4", StringComparison.OrdinalIgnoreCase))
-                    throw new Exception("Уже запущена другая копия КВАНТ.");
-            }
-            catch (InvalidOperationException) { if (!candidate.HasExited) throw; }
-            finally { candidate.Dispose(); }
-        }
-        return null;
-    }
-
-    private static Process Start(string path, string arguments = "")
-    {
-        return Process.Start(new ProcessStartInfo(path, arguments)
-        {
-            WorkingDirectory = Path.GetDirectoryName(path), UseShellExecute = false
-        });
-    }
-
     private static void Run(bool offline)
     {
         string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Quant2A-Run");
         string program = Path.Combine(directory, "kvant4.exe");
         string mirror = Path.Combine(directory, "KvantMirror.exe");
-        using (var existing = FindRunning(program))
+        using (LaunchSafety.Verified(program, LaunchSafety.ReferenceClient))
+        using (LaunchSafety.Verified(mirror, OfflineBuild.MirrorDigest))
+        using (var existing = LaunchSafety.FindClient(program))
         {
             bool assist = offline && (existing == null || State(existing.Id) != WindowState.Main);
             if (assist) CheckVirtualPair();
-            using (var launched = existing == null ? Start(program) : null)
+            using (var launched = existing == null ? LaunchSafety.Start(program) : null)
             {
                 string mirrorError = null;
                 try
                 {
-                    Start(mirror, "--observe \"" + program + "\"").Dispose();
+                    LaunchSafety.Start(mirror, "--observe \"" + program + "\"").Dispose();
                 }
                 catch (Exception error) { mirrorError = error.Message; }
                 if (assist) FinishOfflineStartup(existing ?? launched, program);
@@ -145,6 +121,7 @@ internal static class Offline
         {
             try
             {
+                LaunchSafety.Initialize();
                 try { if (!gate.WaitOne(0)) return; }
                 catch (AbandonedMutexException) { }
                 try

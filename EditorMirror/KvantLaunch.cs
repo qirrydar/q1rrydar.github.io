@@ -17,11 +17,33 @@ internal static partial class KvantLaunch
     private delegate bool Visitor(IntPtr w, IntPtr arg);
     [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor callback, IntPtr arg);
 
-    private static void Activate(IntPtr w)
+    [DllImport("user32.dll")] private static extern int GetWindowThreadProcessId(IntPtr w, out int pid);
+    private static bool OwnedBy(IntPtr window, int id)
     {
-        if (w == IntPtr.Zero) return;
+        int owner;
+        return GetWindowThreadProcessId(window, out owner) != 0 && owner == id;
+    }
+
+    private static bool OurMirror(IntPtr window)
+    {
+        int id;
+        if (GetWindowThreadProcessId(window, out id) == 0) return false;
+        try
+        {
+            using (var proc = Process.GetProcessById(id))
+                return String.Equals(proc.MainModule.FileName, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (ArgumentException) { return false; }
+        catch (InvalidOperationException) { return false; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    private static void Activate(IntPtr w, int pid)
+    {
+        if (w == IntPtr.Zero || !OwnedBy(w, pid)) return;
         if (IsIconic(w)) ShowWindowAsync(w, 9);
-        SetForegroundWindow(GetLastActivePopup(w));
+        var popup = GetLastActivePopup(w);
+        if (OwnedBy(popup, pid)) SetForegroundWindow(popup);
     }
 
     private static string ClientKey(string program)
@@ -42,66 +64,116 @@ internal static partial class KvantLaunch
     {
         IntPtr found = IntPtr.Zero;
         EnumWindows(delegate(IntPtr w, IntPtr unused) {
-            if (GetProp(w, key) == IntPtr.Zero) return true;
+            if (GetProp(w, key) == IntPtr.Zero || !OurMirror(w)) return true;
+            if (program != null && GetProp(w, ClientKey(program)) == IntPtr.Zero) return true;
             found = w;
             return false;
         }, IntPtr.Zero);
-        Activate(found);
-        if (program != null && (found == IntPtr.Zero || GetProp(found, ClientKey(program)) == IntPtr.Zero))
+        if (program != null && found == IntPtr.Zero)
             throw new InvalidOperationException("Открытое зеркало не привязано к этому ярлыку. Сохраните правки, закройте зеркало и запустите ярлык снова. КВАНТ не запускался.");
-        return found != IntPtr.Zero;
+        int pid;
+        if (found == IntPtr.Zero || GetWindowThreadProcessId(found, out pid) == 0 || !OurMirror(found)) return false;
+        Activate(found, pid);
+        return true;
     }
 
     internal static string Validate(string path)
     {
-        if (String.IsNullOrEmpty(path) || !Path.IsPathRooted(path) ||
-            !String.Equals(Path.GetFileName(path), "kvant4.exe", StringComparison.OrdinalIgnoreCase) ||
-            !File.Exists(path))
-            throw new FileNotFoundException("Не найден kvant4.exe. Выберите программу заново через стрелку рядом с «КВАНТ».");
-        return Path.GetFullPath(path);
+        if (String.IsNullOrEmpty(path) || !String.Equals(Path.GetFileName(path), "kvant4.exe", StringComparison.OrdinalIgnoreCase))
+            throw new FileNotFoundException("Выберите установленный kvant4.exe.");
+        return LaunchSafety.LocalFile(path);
     }
 
-    private static IntPtr ClientWindow(string path, out bool running)
+    private static string PinFile(string path)
     {
-        var clients = Process.GetProcessesByName("kvant4");
+        using (var bytes = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(path.ToUpperInvariant())))
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "KvantMirror", LaunchSafety.Digest(bytes) + ".pin");
+    }
+
+    // Only a deliberate selection in the file picker can approve a new installation.
+    internal static void Approve(string path, string digest)
+    {
+        string pin = PinFile(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(pin));
+        LaunchSafety.LocalFile(pin, true);
+        string temp = pin + "." + Guid.NewGuid().ToString("N");
+        using (var file = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            byte[] data = System.Text.Encoding.ASCII.GetBytes(digest);
+            file.Write(data, 0, data.Length);
+        }
         try
         {
-            if (clients.Length > 1)
-                throw new InvalidOperationException("Открыто несколько копий КВАНТ. Оставьте одну нужную копию.");
-            running = clients.Length == 1;
-            if (!running) return IntPtr.Zero;
-            if (path != null && !String.Equals(clients[0].MainModule.FileName, path, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Уже запущен КВАНТ из другой папки. Проверьте путь в ярлыке.");
-            return clients[0].MainWindowHandle;
+            if (File.Exists(pin)) File.Replace(temp, pin, null);
+            else File.Move(temp, pin);
         }
-        finally { foreach (var client in clients) client.Dispose(); }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    internal static void RequireClient(string path)
+    private static FileStream CheckClient(string path, bool launching)
     {
-        bool running;
-        if (ClientWindow(path, out running) == IntPtr.Zero)
-            throw new InvalidOperationException(running ? "Дождитесь загрузки КВАНТ." :
-                "Сначала откройте КВАНТ кнопкой «КВАНТ» и дождитесь окончания измерений.");
+        Validate(path);
+        string pin = PinFile(path);
+        if (!File.Exists(pin))
+        {
+            if (!launching) return LaunchSafety.Verified(path, LaunchSafety.ReferenceClient);
+            throw new InvalidOperationException("Путь к КВАНТ ещё не подтверждён. Откройте KvantMirror.exe и создайте ярлык через меню «Вид».");
+        }
+        using (var file = File.Open(LaunchSafety.LocalFile(pin), FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var reader = new BinaryReader(file))
+        {
+            if (file.Length != 64)
+                throw new InvalidDataException("Повреждена настройка запуска КВАНТ. Создайте ярлык заново.");
+            return LaunchSafety.Verified(path, System.Text.Encoding.ASCII.GetString(reader.ReadBytes(64)));
+        }
     }
 
-    internal static bool ShowClient(string path, bool start)
+    internal static Process RequireClient(string path, Process bound)
     {
+        if (bound != null && bound.HasExited)
+            throw new InvalidOperationException("КВАНТ закрыт. Сохраните правки и заново откройте журнал через ярлык.");
+        var client = Attach(path);
+        if (client == null) throw new InvalidOperationException("Сначала откройте КВАНТ и дождитесь окончания измерений.");
+        try
+        {
+            if (bound != null && (bound.HasExited || client.Id != bound.Id))
+                throw new InvalidOperationException("Процесс КВАНТ изменился. Откройте журнал заново.");
+            if (!OwnedBy(client.MainWindowHandle, client.Id)) throw new InvalidOperationException("Дождитесь загрузки КВАНТ.");
+            return client;
+        }
+        catch { client.Dispose(); throw; }
+    }
+
+    internal static void FocusClient(Process client) { Activate(client.MainWindowHandle, client.Id); }
+
+    private static Process Attach(string path)
+    {
+        var client = LaunchSafety.FindClient(path);
+        if (client == null) return null;
+        try
+        {
+            using (CheckClient(client.MainModule.FileName, false)) return client;
+        }
+        catch { client.Dispose(); throw; }
+    }
+
+    internal static Process Connect(string path, bool start)
+    {
+        if (!start) return Attach(path);
         using (var gate = new System.Threading.Mutex(false, @"Local\Kvant2A.StartWithMirror"))
         {
             try { if (!gate.WaitOne(0)) throw new InvalidOperationException("КВАНТ уже запускается. Дождитесь загрузки."); }
             catch (System.Threading.AbandonedMutexException) { }
             try
             {
-                bool running;
-                IntPtr window = ClientWindow(path, out running);
-                if (running) { Activate(window); return true; }
-                if (!start) return false;
-                string program = Validate(path);
-                using (Process.Start(new ProcessStartInfo(program) {
-                    WorkingDirectory = Path.GetDirectoryName(program), UseShellExecute = true
-                })) { }
-                return true;
+                var client = Attach(path);
+                if (client != null)
+                {
+                    try { FocusClient(client); return client; }
+                    catch { client.Dispose(); throw; }
+                }
+                using (CheckClient(path, true)) return LaunchSafety.Start(path);
             }
             finally { gate.ReleaseMutex(); }
         }
@@ -110,6 +182,9 @@ internal static partial class KvantLaunch
     internal static void WriteShortcut(string link, string program)
     {
         program = Validate(program);
+        LaunchSafety.LocalFile(link, true);
+        if (!String.Equals(Path.GetExtension(link), ".lnk", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Ожидается ярлык Windows.");
         if (File.Exists(link)) throw new IOException("Ярлык уже существует. Выберите другое имя.");
         object shell = Interaction.CreateObject("WScript.Shell");
         object shortcut = Interaction.CallByName(shell, "CreateShortcut", CallType.Method, link);
@@ -124,6 +199,7 @@ internal static partial class KvantLaunch
 internal sealed partial class DemoWindow
 {
     internal string ClientPath { get; private set; }
+    internal Process BoundClient { get; set; }
 
     internal void BindClient(string program)
     {
@@ -136,19 +212,50 @@ internal sealed partial class DemoWindow
         using (var picker = new OpenFileDialog {
             Title = "Выберите установленный КВАНТ-2А на рабочем ПК", Filter = "КВАНТ-2А|kvant4.exe",
             FileName = "kvant4.exe", RestoreDirectory = true })
-            return picker.ShowDialog(this) == DialogResult.OK ? KvantLaunch.Validate(picker.FileName) : null;
+        {
+            if (picker.ShowDialog(this) != DialogResult.OK) return null;
+            return KvantLaunch.Validate(picker.FileName);
+        }
     }
 
     private void SwitchClient()
     {
-        if (KvantLaunch.ShowClient(ClientPath, false)) return;
-        if (ClientPath == null) BindClient(PickClient());
-        if (ClientPath != null) KvantLaunch.ShowClient(ClientPath, true);
+        if (BoundClient != null && BoundClient.HasExited)
+            throw new InvalidOperationException("КВАНТ уже закрыт. Сохраните правки и снова запустите ярлык.");
+        using (var client = KvantLaunch.Connect(ClientPath, false))
+        {
+            if (client != null)
+            {
+                if (BoundClient != null && (BoundClient.HasExited || client.Id != BoundClient.Id))
+                    throw new InvalidOperationException("КВАНТ перезапущен. Откройте журнал заново.");
+                KvantLaunch.FocusClient(client);
+                return;
+            }
+        }
+        if (BoundClient != null) throw new InvalidOperationException("КВАНТ закрыт. Откройте журнал заново.");
+        if (ClientPath == null) BindClient(ConfirmClient());
+        if (ClientPath != null) using (KvantLaunch.Connect(ClientPath, true)) { }
+    }
+
+    private string ConfirmClient()
+    {
+        var path = PickClient();
+        if (path == null) return null;
+        using (var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var digest = LaunchSafety.Digest(file);
+            if (MessageBox.Show(this, "Разрешить запуск этой копии КВАНТ?\n\n" + path +
+                "\nSHA-256\n" + digest + "\n\nПодтвердите, только если доверяете программе и папке установки.",
+                "Проверка КВАНТ", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return null;
+            KvantLaunch.Approve(path, digest);
+        }
+        return path;
     }
 
     private void CreateJointShortcut()
     {
-        string selected = PickClient();
+        string selected = ConfirmClient();
         if (selected == null) return;
         string folder = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         string name = "КВАНТ + зеркало";
@@ -156,7 +263,7 @@ internal sealed partial class DemoWindow
         for (int n = 2; File.Exists(link); n++)
             link = Path.Combine(folder, name + " (" + n + ").lnk");
         KvantLaunch.WriteShortcut(link, selected);
-        BindClient(selected);
+        if (BoundClient == null) BindClient(selected);
         MessageBox.Show(this, "На рабочем столе создан ярлык «" + Path.GetFileNameWithoutExtension(link) +
             "».\n\n" + selected + "\n\nЗакройте отдельное зеркало и запускайте КВАНТ этим ярлыком. Откройте «Журналы» → «Дежурная таблица». " +
             "После завершения измерений нажмите «Получить всё из КВАНТ».", "Совместный запуск");

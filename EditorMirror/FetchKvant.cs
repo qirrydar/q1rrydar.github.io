@@ -20,10 +20,11 @@ internal sealed partial class DemoWindow
     private void ImportJournal(bool allDates)
     {
         if (IsDirty) throw new InvalidOperationException("Сначала сохраните локальные изменения.");
-        KvantLaunch.RequireClient(ClientPath);
         if (Type.GetTypeFromProgID("Excel.Application") == null)
             throw new InvalidOperationException("Для экспорта нужен Excel. Если есть готовая выгрузка, нажмите «Загрузить файл».");
-        var table = WaitForKvant(allDates);
+        ExportTable table;
+        using (var client = KvantLaunch.RequireClient(ClientPath, BoundClient))
+            table = WaitForKvant(allDates, client);
         if (table == null) return;
         var map = new ExportMap(table, 0);
         string[] fields;
@@ -53,7 +54,7 @@ internal sealed partial class DemoWindow
         SetView(true);
     }
 
-    private ExportTable WaitForKvant(bool allDates)
+    private ExportTable WaitForKvant(bool allDates, Process client)
     {
         using (var dialog = new Form { Text = "Получить из КВАНТ", StartPosition = FormStartPosition.CenterParent,
             ClientSize = new Size(480, 150), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
@@ -74,7 +75,8 @@ internal sealed partial class DemoWindow
             worker.DoWork += delegate(object sender,System.ComponentModel.DoWorkEventArgs e) {
                 try
                 {
-                    e.Result = KvantBridge.Start(allDates,seriesReader,delegate(int current,int total) {
+                    e.Result = KvantBridge.Start(client.Id,allDates,seriesReader,delegate(int current,int total) {
+                        if (client.HasExited) throw new InvalidOperationException("КВАНТ закрыт. Импорт остановлен.");
                         if (worker.CancellationPending) throw new OperationCanceledException();
                         if (current > 0) worker.ReportProgress(100*current/total,
                             "Читаю параллельные определения · Строка " + current + " из " + total +
@@ -110,6 +112,7 @@ internal sealed partial class DemoWindow
                 poll.Stop();
                 try
                 {
+                    if (client.HasExited) throw new InvalidOperationException("КВАНТ закрыт. Импорт остановлен.");
                     var sheet = KvantBridge.NewSheet(previous);
                     if (KvantBridge.Stable(last, sheet))
                     {

@@ -8,8 +8,51 @@ using Kvant.Editor;
 
 internal sealed partial class DemoWindow
 {
+    private void CheckLaunchSafety()
+    {
+        foreach (var args in new[] {
+            new[] { "--together" }, new[] { "--observe" }, new[] { "--trial", "extra" },
+            new[] { "--unknown" }, new[] { @"\\server\share\data.csv" }, new[] { @"\\?\C:\data.csv" },
+            new[] { @"C:sample.csv" }, new[] { @"\file.csv" }, new[] { @"C:\file:second.csv" },
+            new[] { @"C:\folder.\file.csv" }, new[] { @"C:\..\file.csv" }, new[] { @"C:\nul.csv" },
+            new[] { Application.ExecutablePath }
+        })
+        {
+            bool refused = false;
+            try { Program.StartupFile(args); }
+            catch (ArgumentException) { refused = true; }
+            catch (IOException error) { refused = !(error is FileNotFoundException || error is DirectoryNotFoundException); }
+            Require(refused, "reject unsupported startup arguments");
+        }
+        Require(Program.StartupFile(new[] { path }) == path, "open a local table");
+        string test = path + ".csv";
+        try
+        {
+            File.WriteAllText(test, "1");
+            Require(Program.StartupFile(new[] { test }) == test, "open a local export");
+            string digest;
+            using (var stream = File.OpenRead(test)) digest = LaunchSafety.Digest(stream);
+            using (LaunchSafety.Verified(test, digest))
+            {
+                bool locked = false;
+                try { using (File.OpenWrite(test)) { } }
+                catch (IOException) { locked = true; }
+                Require(locked, "hold read lock through startup");
+            }
+            File.WriteAllText(test, "2");
+            bool changed = false;
+            try { using (LaunchSafety.Verified(test, digest)) { } }
+            catch (InvalidDataException) { changed = true; }
+            Require(changed, "refuse changed file before launch");
+        }
+        finally { if (File.Exists(test)) File.Delete(test); }
+        Require(!KvantBridge.CloseJournal(Handle, -1), "ignore window from another process");
+        Console.WriteLine("Passed startup argument, local path, file integrity, locking and window ownership checks.");
+    }
+
     private void CheckRegression()
     {
+        CheckLaunchSafety();
         string key = "KvantMirror.Check." + Guid.NewGuid().ToString("N");
         string client = Path.Combine(Path.GetTempPath(), "kvant4.exe");
         Require(KvantLaunch.SetProp(Handle, key, new IntPtr(1)), "register check window");
@@ -55,6 +98,14 @@ internal sealed partial class DemoWindow
                     Require(again.lastSourceBytes != null, "watch recovered");
                     again.StopWatch();
                     Require(!File.Exists(temp + ".watch"), "forget watch");
+                    using (var writer = new BinaryWriter(File.Create(temp + ".watch")))
+                    {
+                        writer.Write("KMwatch1");
+                        writer.Write(@"\\server\share\data.csv");
+                    }
+                    again.ResumeWatch();
+                    Require(again.sourcePath == null && !again.sourceTimer.Enabled &&
+                        again.sourceStatus.Text.StartsWith("Автозагрузка остановлена"), "refuse remote autoreload");
                 }
                 File.WriteAllText(csv, header + "2;12.12.2026;B;Cu;2\r\n1;;;;\r\n");
                 test.PollSourceIfChanged();

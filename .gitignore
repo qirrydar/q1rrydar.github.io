@@ -9,3 +9,5 @@
 *.xlsx
 *.xlsm
 *.lnk
+*.pin
+/graphify-out/.graphify_build_state.json

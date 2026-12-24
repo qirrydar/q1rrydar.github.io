@@ -19,10 +19,10 @@ internal static partial class KvantBridge
         return info;
     }
 
-    private static void GridMessage(IntPtr grid, int message, int key, int point)
+    private static void GridMessage(int pid, IntPtr grid, int message, int key, int point)
     {
         IntPtr result;
-        if (SendMessageTimeout(grid, message, new IntPtr(key), new IntPtr(point), 2, 1500, out result) == IntPtr.Zero)
+        if (Pid(grid) != pid || SendMessageTimeout(grid, message, new IntPtr(key), new IntPtr(point), 2, 1500, out result) == IntPtr.Zero)
             throw new InvalidOperationException("Таблица КВАНТ не отвечает.");
     }
 
@@ -114,13 +114,13 @@ internal static partial class KvantBridge
         internal int Count { get { return series.Count; } }
         internal int Measurements { get; private set; }
 
-        internal void Capture(IntPtr form, IntPtr grid, Action<int,int> progress)
+        internal void Capture(int pid, IntPtr form, IntPtr grid, Action<int,int> progress)
         {
             var details = Windows("TDBGrid",form);
-            if (details.Count != 1) throw new InvalidOperationException("Не найдена таблица параллельных определений.");
+            if (Pid(form) != pid || details.Count != 1 || Pid(details[0]) != pid) throw new InvalidOperationException("Не найдена таблица параллельных определений.");
             IntPtr detail = details[0];
-            GridMessage(grid,276,6,0); // WM_HSCROLL / SB_LEFT
-            GridMessage(grid,277,6,0); // WM_VSCROLL / SB_TOP
+            GridMessage(pid,grid,276,6,0); // WM_HSCROLL / SB_LEFT
+            GridMessage(pid,grid,277,6,0); // WM_VSCROLL / SB_TOP
             Rectangle top, bottom;
             if (!GetClientRect(grid,out top) || !GetClientRect(detail,out bottom) || top.Width < 280 || bottom.Width < 110 || bottom.Height < 39)
                 throw new InvalidOperationException("Разверните дежурную таблицу КВАНТ.");
@@ -139,14 +139,14 @@ internal static partial class KvantBridge
                 {
                     progress(n,total);
                     if (!IsJournal(form) || !IsWindowVisible(detail) || !IsWindowVisible(grid) ||
-                        Pid(grid) != Pid(form) || Pid(detail) != Pid(form) || MenuFor(Pid(form)) != IntPtr.Zero)
+                        Pid(form) != pid || Pid(grid) != pid || Pid(detail) != pid || MenuFor(pid) != IntPtr.Zero)
                         throw new InvalidOperationException("КВАНТ переключён на другое окно.");
-                    if (n > page) GridMessage(grid,277,1,0); // SB_LINEDOWN
+                    if (n > page) GridMessage(pid,grid,277,1,0); // SB_LINEDOWN
                     int y = 18 * Math.Min(page,n);
                     int point = ((col[0]+col[1])/2) + ((y+8) << 16);
                     // Delphi refreshes the linked grid on a mouse click, not on scrolling alone.
-                    GridMessage(grid,513,1,point);
-                    GridMessage(grid,514,0,point);
+                    GridMessage(pid,grid,513,1,point);
+                    GridMessage(pid,grid,514,0,point);
                     var state = ScrollInfo(grid);
                     if (state[5] != n || state[3] != initial[3] || state[4] != page)
                         throw new FormatException("Изменились позиция или размер журнала.");

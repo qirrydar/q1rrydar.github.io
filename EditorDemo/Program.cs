@@ -7,13 +7,21 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.20.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.20.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.21.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.21.0.0")]
 
 internal static class Program
 {
+    internal static void ValidateWorkspace(string path)
+    {
+        LaunchSafety.LocalFile(path, true);
+        LaunchSafety.LocalFile(path + ".bak", true);
+        LaunchSafety.LocalFile(path + ".lock", true);
+    }
+
     internal static DemoTableFile OpenTable(string path, bool mirror)
     {
+        if (mirror) ValidateWorkspace(path);
         return File.Exists(path) || File.Exists(path + ".bak") ?
             DemoTableFile.OpenOrRecover(path, damaged => MessageBox.Show(
                 (damaged == null ? "Таблица не найдена." : "Таблица повреждена. Сохраним повреждённый файл отдельно.\n" + damaged) +
@@ -27,11 +35,25 @@ internal static class Program
             });
     }
 
+    internal static string StartupFile(string[] args)
+    {
+        if (args.Length != 1 || String.IsNullOrEmpty(args[0]) || args[0].StartsWith("-"))
+            throw new ArgumentException("Неверные параметры запуска. Проверьте ярлык КВАНТ.");
+        string file = args[0];
+        string extension = Path.GetExtension(file).ToLowerInvariant();
+        if (extension == ".kvantdemo") LaunchSafety.LocalFile(file, true);
+        else
+        {
+            if (!new[] { ".xlsx", ".csv", ".txt", ".tsv", ".db" }.Contains(extension))
+                throw new ArgumentException("Неподдерживаемый тип файла для запуска.");
+            LaunchSafety.LocalFile(file);
+        }
+        return file;
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
         bool check = args.Length == 1 && args[0] == "--check-ui";
         bool checkMirror = args.Length == 1 && args[0] == "--check-mirror";
 #if MIRROR
@@ -43,11 +65,14 @@ internal static class Program
         bool together = mirror && args.Length == 2 && (args[0] == "--together" || args[0] == "--observe");
         string instance = trial ? "KvantMirror.Trial" : "KvantMirror.Main";
         System.Threading.Mutex gate = null;
-        bool openCopy = mirror && args.Length == 1 &&
-            String.Equals(Path.GetExtension(args[0]), ".kvantdemo", StringComparison.OrdinalIgnoreCase);
         string path = null;
         try
         {
+            LaunchSafety.Initialize();
+            string selected = mirror && args.Length != 0 && !trial && !together && !checkMirror ? StartupFile(args) : null;
+            bool openCopy = selected != null && String.Equals(Path.GetExtension(selected), ".kvantdemo", StringComparison.OrdinalIgnoreCase);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
             if (together)
             {
                 KvantLaunch.WatchJournal(args[1],args[0] == "--together",Path.Combine(
@@ -68,7 +93,7 @@ internal static class Program
                 path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".kvantdemo");
             else if (openCopy)
             {
-                path = Path.GetFullPath(args[0]);
+                path = selected;
                 if (!File.Exists(path) && !File.Exists(path + ".bak")) throw new FileNotFoundException("Копия зеркала не найдена.");
             }
             else if (mirror)
@@ -108,7 +133,7 @@ internal static class Program
                 }
                 if (gate != null) window.Shown += delegate { window.ResumeWatch(); };
                 if (gate != null) window.Shown += delegate { KvantLaunch.SetProp(window.Handle, instance, new IntPtr(1)); };
-                if (mirror && args.Length == 1 && !openCopy && !trial) window.Shown += delegate { window.OpenExport(Path.GetFullPath(args[0])); };
+                if (selected != null && !openCopy) window.Shown += delegate { window.OpenExport(selected); };
                 Application.Run(window);
             }
             return 0;
@@ -494,6 +519,8 @@ internal sealed partial class DemoWindow : Form
         if (!RunningCheck && !String.Equals(path, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "KvantMirror", workspace == "ПРОВЕРКА" ? "Trial" : "", "Table.kvantdemo"), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Автозагрузка доступна в основной и проверочной таблицах.");
+        LaunchSafety.LocalFile(sourcePath);
+        LaunchSafety.LocalFile(WatchFile, true);
         if (!RunningCheck && MessageBox.Show(this, "После запуска автоматически загружать изменения из файла?\n" +
             sourcePath + "\nИспользуйте один файл для одного прибора. Обновления будут сохраняться в зеркале.",
             "Наблюдение за выгрузкой", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
@@ -522,14 +549,20 @@ internal sealed partial class DemoWindow : Form
         try
         {
             if (file.SourceRows.Count == 0) throw new InvalidDataException("Сначала подтвердите первую выгрузку.");
-            using (var reader = new BinaryReader(new MemoryStream(ExportTable.Snapshot(WatchFile))))
+            using (var reader = new BinaryReader(File.Open(LaunchSafety.LocalFile(WatchFile), FileMode.Open, FileAccess.Read, FileShare.Read)))
             {
+                if (reader.BaseStream.Length > 65536)
+                    throw new InvalidDataException("Слишком большой файл настройки наблюдения.");
                 if (reader.ReadString() != "KMwatch1") throw new InvalidDataException("Повреждена настройка наблюдения.");
                 string selected = reader.ReadString();
                 if (!Path.IsPathRooted(selected) || !new[] {".xlsx",".csv",".tsv",".txt"}.Contains(Path.GetExtension(selected).ToLowerInvariant()))
                     throw new InvalidDataException("Неверный формат выгрузки.");
+                LaunchSafety.LocalFile(selected, true);
+                var layout = new ExportMap(reader);
+                if (reader.BaseStream.Position != reader.BaseStream.Length)
+                    throw new InvalidDataException("Повреждена настройка наблюдения.");
                 watchRemembered = true;
-                sourceMap = new ExportMap(reader);
+                sourceMap = layout;
                 sourcePath = selected;
             }
             sourceStatus.Text = "Автозагрузка · " + Path.GetFileName(sourcePath);
@@ -565,6 +598,16 @@ internal sealed partial class DemoWindow : Form
         if (database != null || sourcePath == null) { PollSource(); return; }
         try
         {
+            if (watchRemembered)
+            {
+                try { LaunchSafety.LocalFile(sourcePath, true); }
+                catch (Exception ex)
+                {
+                    sourceTimer.Stop();
+                    sourceStatus.Text = "Автозагрузка остановлена · " + ex.Message;
+                    return;
+                }
+            }
             var info = new FileInfo(sourcePath);
             var now = DateTime.UtcNow;
             // Recheck the contents periodically even if the filesystem timestamp did not change.

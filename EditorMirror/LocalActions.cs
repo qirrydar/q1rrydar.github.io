@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -70,8 +69,8 @@ internal sealed partial class DemoWindow
 
     private static void OpenWorkspace(string fileName)
     {
-        using (Process.Start(new ProcessStartInfo(Application.ExecutablePath, "\"" + fileName + "\"")
-            { UseShellExecute = false })) { }
+        Program.ValidateWorkspace(fileName);
+        using (LaunchSafety.Start(Application.ExecutablePath, "\"" + fileName + "\"")) { }
     }
 
     private void NewWorkspace()
@@ -81,6 +80,7 @@ internal sealed partial class DemoWindow
             Title = "Пустая таблица для другой базы", RestoreDirectory = true })
         {
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            Program.ValidateWorkspace(dialog.FileName);
             DemoTableFile.Create(dialog.FileName, new Measurement[0]);
             OpenWorkspace(dialog.FileName);
         }

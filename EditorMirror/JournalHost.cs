@@ -33,14 +33,9 @@ internal static partial class KvantLaunch
     internal static void WatchJournal(string path, bool start, string tablePath)
     {
         path = Validate(path);
-        if (start) ShowClient(path,true);
-        var processes = Process.GetProcessesByName("kvant4");
-        try
+        using (var client = Connect(path, start))
         {
-            if (processes.Length == 0 && !start) return;
-            if (processes.Length != 1 || !String.Equals(processes[0].MainModule.FileName,path,StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Проверьте, какая копия КВАНТ запущена.");
-            var client = processes[0];
+            if (client == null) return;
             bool first;
             using (var guard = new System.Threading.Mutex(false,@"Local\KvantMirror.Journal." + client.Id,out first))
             using (var context = new ApplicationContext())
@@ -86,21 +81,23 @@ internal static partial class KvantLaunch
                             try
                             {
                                 window.BindClient(path);
+                                window.BoundClient = client;
                                 window.FormClosed += delegate {
                                     mirror = null;
                                     if (gate != null) { gate.Dispose(); gate = null; }
                                 };
                                 window.Show();
                                 mirror = window;
-                                SetProp(window.Handle,"KvantMirror.Main",new IntPtr(1));
+                                if (!SetProp(window.Handle,"KvantMirror.Main",new IntPtr(1)))
+                                    throw new InvalidOperationException("Не удалось зарегистрировать окно зеркала.");
                                 window.ResumeWatch();
                             }
                             catch { window.Dispose(); mirror = null; throw; }
                         }
-                        if (KvantBridge.CloseJournal(journal,client.Id))
+                        if (!client.HasExited && !mirror.FetchingJournal && mirror.Visible && mirror.Enabled && KvantBridge.CloseJournal(journal,client.Id))
                         {
                             mirror.BringToFront();
-                            Activate(mirror.Handle);
+                            mirror.Activate();
                         }
                     }
                     catch (Exception error)
@@ -118,6 +115,5 @@ internal static partial class KvantLaunch
                 finally { if (gate != null) gate.Dispose(); }
             }
         }
-        finally { foreach (var proc in processes) proc.Dispose(); }
     }
 }
