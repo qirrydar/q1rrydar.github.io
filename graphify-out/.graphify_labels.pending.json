@@ -18,9 +18,11 @@
   "16": "PrepareNet40.ps1",
   "17": "ParadoxCopy",
   "18": "Offline/Build.ps1",
+  "19": "DemoWindow.DemoWindow",
   "20": "DemoWindow.LoadDetails",
-  "21": "DemoWindow.CheckWorkflow",
+  "21": "DemoWindow.EditField",
   "22": "Как продолжить работу над KvantMirror",
-  "23": "DemoWindow.BlanksDialog",
+  "23": "DemoWindow.DisplayValue",
+  "24": "DemoWindow.CheckExcel",
   "25": "DemoWindow.CheckExcel"
 }

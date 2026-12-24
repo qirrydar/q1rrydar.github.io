@@ -45,6 +45,7 @@ internal static partial class KvantLaunch
                 // Leave a journal already in use at attachment alone.
                 IntPtr seen = KvantBridge.JournalFor(client.Id);
                 DemoWindow mirror = null;
+                bool clientExitHandled = false;
                 System.Threading.Mutex gate = null;
                 bool busy = false;
                 timer.Tick += delegate {
@@ -55,6 +56,12 @@ internal static partial class KvantLaunch
                         if (client.HasExited)
                         {
                             if (mirror == null) context.ExitThread();
+                            else if (!clientExitHandled)
+                            {
+                                clientExitHandled = true;
+                                mirror.CloseForClientExit();
+                                if (mirror == null) context.ExitThread();
+                            }
                             return;
                         }
                         if (mirror != null && (mirror.FetchingJournal || !mirror.Enabled)) return;

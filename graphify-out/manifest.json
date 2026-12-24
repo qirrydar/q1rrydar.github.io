@@ -30,9 +30,9 @@
     "semantic_hash": ""
   },
   "EditorDemo/Program.cs": {
-    "mtime": 1798129819.2861094,
-    "seen": 1798129978.1474435,
-    "ast_hash": "778eead070a8c2d9050db7c20098d80c",
+    "mtime": 1798130534.4010496,
+    "seen": 1798130602.7872763,
+    "ast_hash": "16f6431d5354fa728a4b3a92dfdb12a2",
     "semantic_hash": ""
   },
   "EditorDemo/TableIndicator.cs": {
@@ -132,9 +132,9 @@
     "semantic_hash": ""
   },
   "EditorMirror/READ-ME.txt": {
-    "mtime": 1798129844.4936857,
-    "seen": 1798129978.1474435,
-    "ast_hash": "0c26ac1003653f63788ee1a9fdeca2de",
+    "mtime": 1798130534.4140453,
+    "seen": 1798130602.7872763,
+    "ast_hash": "cc2d62d74dca7ba54d97dbdd7e2db077",
     "semantic_hash": ""
   },
   "FormatLab/README.md": {
@@ -156,9 +156,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1798129844.979981,
-    "seen": 1798129978.1474435,
-    "ast_hash": "5f73f8f94af49fd2d95705979ec993a2",
+    "mtime": 1798130599.374228,
+    "seen": 1798130602.7872763,
+    "ast_hash": "78556dc48423fca99671b4fe19ef2013",
     "semantic_hash": ""
   },
   "\u0417\u0430\u0432\u0442\u0440\u0430-\u043d\u0430-\u043a\u043e\u043c\u043f\u044c\u044e\u0442\u0435\u0440\u0435-\u041a\u0412\u0410\u041d\u0422.md": {
@@ -246,9 +246,9 @@
     "semantic_hash": ""
   },
   "AGENTS.md": {
-    "mtime": 1798129915.2482767,
-    "seen": 1798129978.1474435,
-    "ast_hash": "5f01c67d50245252216c607fec543827",
+    "mtime": 1798130586.5823667,
+    "seen": 1798130602.7872763,
+    "ast_hash": "d616b3b57fe09330a263e36346aa8960",
     "semantic_hash": ""
   },
   "\u041e\u0442\u0447\u0451\u0442-KvantMirror-0.11.txt": {
@@ -360,9 +360,9 @@
     "semantic_hash": ""
   },
   "EditorMirror/JournalHost.cs": {
-    "mtime": 1798129545.916636,
-    "seen": 1798129978.1474435,
-    "ast_hash": "78b5666a8ab3f9ee4c10c63b4ad844f9",
+    "mtime": 1798130505.940693,
+    "seen": 1798130602.7872763,
+    "ast_hash": "39d7dd3bf7ac65b886f5debc79a2dcf7",
     "semantic_hash": ""
   },
   "\u041e\u0442\u0447\u0451\u0442-KvantMirror-0.20-QA.txt": {
@@ -387,6 +387,12 @@
     "mtime": 1798129956.8709698,
     "seen": 1798129978.1474435,
     "ast_hash": "3003c4c29fc33039a44f55edc5dc3887",
+    "semantic_hash": ""
+  },
+  "\u041e\u0442\u0447\u0451\u0442-KvantMirror-0.22-QA.txt": {
+    "mtime": 1798130586.5793664,
+    "seen": 1798130602.7872763,
+    "ast_hash": "fef6d19cb2fdcf849c970728a6b482e4",
     "semantic_hash": ""
   }
 }

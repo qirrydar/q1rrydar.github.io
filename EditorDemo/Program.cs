@@ -7,8 +7,8 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.21.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.21.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.22.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.22.0.0")]
 
 internal static class Program
 {
@@ -921,6 +921,13 @@ internal sealed partial class DemoWindow : Form
     }
 
     private bool IsDirty { get { return file.SourceChanged || file.Session.Audit.Count != savedCount; } }
+    private bool closeForClientExit;
+
+    internal void CloseForClientExit()
+    {
+        closeForClientExit = true;
+        Close();
+    }
 
     private int[] SelectedIds()
     {
@@ -1010,10 +1017,18 @@ internal sealed partial class DemoWindow : Form
         if (!RunningCheck && !EndJournalEdit()) { e.Cancel = true; return; }
         if (IsDirty && !RunningCheck)
         {
-            var answer = MessageBox.Show(this, "Сохранить изменения перед выходом?", Text,
-                MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
-            if (answer == DialogResult.Yes) Run(Save);
-            e.Cancel = answer == DialogResult.Cancel || (answer == DialogResult.Yes && IsDirty);
+            if (closeForClientExit)
+            {
+                Run(Save);
+                e.Cancel = IsDirty;
+            }
+            else
+            {
+                var answer = MessageBox.Show(this, "Сохранить изменения перед выходом?", Text,
+                    MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                if (answer == DialogResult.Yes) Run(Save);
+                e.Cancel = answer == DialogResult.Cancel || (answer == DialogResult.Yes && IsDirty);
+            }
         }
         base.OnFormClosing(e);
     }
@@ -1060,3 +1075,4 @@ internal sealed partial class DemoWindow : Form
         return input;
     }
 }
+
