@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Xml;
 using System.Xml.Linq;
@@ -12,22 +13,129 @@ namespace Kvant.Editor
     public sealed class DemoTableFile
     {
         private readonly string path;
-        private byte[] revision;
-        private XElement previousAudit;
+        // Keep a lossless, compact rollback copy in RAM. The file on disk stays ordinary XML.
+        private sealed class Revision
+        {
+            private readonly byte[] packed;
+            internal readonly long Length;
+
+            internal Revision(Stream input)
+            {
+                Length = input.Length;
+                using (var buffer = new MemoryStream())
+                {
+                    using (var compressor = new DeflateStream(buffer, CompressionMode.Compress, true))
+                        input.CopyTo(compressor, 16384);
+                    packed = buffer.ToArray();
+                }
+            }
+
+            internal static Revision Load(string file)
+            {
+                using (var input = File.OpenRead(file)) return new Revision(input);
+            }
+
+            internal Stream Open()
+            {
+                return new DeflateStream(new MemoryStream(packed, false), CompressionMode.Decompress);
+            }
+
+            internal bool Matches(string file)
+            {
+                using (var stream = File.OpenRead(file))
+                using (var saved = Open())
+                {
+                    if (stream.Length != Length) return false;
+                    var expected = new byte[16384];
+                    var actual = new byte[expected.Length];
+                    long total = 0;
+                    int count;
+                    while ((count = saved.Read(expected, 0, expected.Length)) != 0)
+                    {
+                        int offset = 0;
+                        while (offset < count)
+                        {
+                            int read = stream.Read(actual, offset, count - offset);
+                            if (read == 0) return false;
+                            offset += read;
+                        }
+                        for (int i = 0; i < count; i++)
+                            if (expected[i] != actual[i]) return false;
+                        total += count;
+                    }
+                    return total == Length;
+                }
+            }
+        }
+
+        private Revision revision;
         private int savedAuditCount;
 
-        private DemoTableFile(string path, byte[] revision, XDocument snapshot)
+        private static XmlReader Reader(Revision data)
+        {
+            return XmlReader.Create(data.Open(), new XmlReaderSettings {
+                DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, CloseInput = true
+            });
+        }
+
+        // The exact file bytes are already needed for conflicts and rollback.
+        // Never keep a second tree of all historical rows in the open document.
+        private DemoTableFile(string path, Revision revision)
         {
             this.path = path;
             this.revision = revision;
-            previousAudit = new XElement(snapshot.Root.Element("audit"));
-            Session = new EditorSession(ReadRows(snapshot));
-            var source = snapshot.Root.Element("source");
-            // Older files kept the first imported values in the audit trail.
-            SourceRows = (source == null
-                ? previousAudit.Descendants("row").Select(ReadRow).Concat(Session.View())
-                    .Where(row => row.Get("KvantSourceKey") != null).GroupBy(row => row.Id).Select(g => g.First())
-                : source.Elements("row").Select(ReadRow)).ToDictionary(row => row.Id);
+            bool audit = false;
+            using (var reader = Reader(revision))
+            {
+                if (reader.MoveToContent() != XmlNodeType.Element || reader.Name != "kvant-demo" ||
+                    reader.NamespaceURI != "" || reader.GetAttribute("version") != "1")
+                    throw new InvalidDataException("Unknown demo table format.");
+                while (reader.Read())
+                {
+                    if (reader.NodeType != XmlNodeType.Element || reader.Depth != 1 || reader.NamespaceURI != "") continue;
+                    using (var section = reader.ReadSubtree())
+                    {
+                        if (reader.Name == "rows" && Session == null)
+                            Session = new EditorSession(ReadRows(section));
+                        else if (reader.Name == "source" && SourceRows == null)
+                            SourceRows = ReadRows(section).ToDictionary(row => row.Id);
+                        else if (reader.Name == "audit" && !audit) audit = true;
+                        else if (reader.Name == "audit" || reader.Name == "rows" || reader.Name == "source")
+                            throw new InvalidDataException("Duplicate table section.");
+                    }
+                }
+            }
+            if (Session == null || !audit) throw new InvalidDataException("Incomplete demo table.");
+            if (SourceRows == null)
+            {
+                // Older files kept the first imported values in the audit trail.
+                SourceRows = ReadAudit().Descendants("row").Select(ReadRow).Concat(Session.View())
+                    .Where(row => row.Get("KvantSourceKey") != null).GroupBy(row => row.Id)
+                    .ToDictionary(g => g.Key, g => g.First());
+            }
+            foreach (var row in Session.Rows)
+            {
+                Measurement original;
+                if (SourceRows.TryGetValue(row.Id, out original) && original.HasIdenticalFields(row))
+                    SourceRows[row.Id] = row;
+            }
+        }
+
+        private static bool SeekAudit(XmlReader reader)
+        {
+            while (reader.Read())
+                if (reader.Depth == 1 && reader.NodeType == XmlNodeType.Element &&
+                    reader.Name == "audit" && reader.NamespaceURI == "") return true;
+            return false;
+        }
+
+        private XElement ReadAudit()
+        {
+            using (var reader = Reader(revision))
+            {
+                if (!SeekAudit(reader)) throw new InvalidDataException("Missing audit.");
+                return (XElement)XNode.ReadFrom(reader);
+            }
         }
 
         public EditorSession Session { get; private set; }
@@ -43,22 +151,22 @@ namespace Kvant.Editor
             {
                 if (File.Exists(path) || File.Exists(path + ".bak"))
                     throw new IOException("A demo table or its backup already exists.");
-                var snapshot = BuildSnapshot(session.View(), new XElement("audit"));
-                return new DemoTableFile(path, Publish(path, snapshot, false), snapshot);
+                return new DemoTableFile(path, Publish(path, false, writer =>
+                    WriteSnapshot(writer, session.View(), null, null, Enumerable.Empty<AuditEntry>())));
             }
         }
 
         public static DemoTableFile Open(string path)
         {
             path = FullPath(path);
-            byte[] data = File.ReadAllBytes(path);
-            return new DemoTableFile(path, data, Parse(data));
+            var data = Revision.Load(path);
+            return new DemoTableFile(path, data);
         }
 
         internal IEnumerable<AuditEntry> History()
         {
             foreach (var entry in Session.Audit.Skip(savedAuditCount).Reverse()) yield return entry;
-            foreach (var entry in previousAudit.Elements("entry").Reverse())
+            foreach (var entry in ReadAudit().Elements("entry").Reverse())
             {
                 var changes = entry.Elements("change").Select(change => new RowChange(
                     change.Element("before") == null ? null : ReadRow(change.Element("before").Element("row")),
@@ -70,22 +178,18 @@ namespace Kvant.Editor
 
         internal DemoTableFile LastSaved()
         {
-            return new DemoTableFile(path, revision, Parse(revision));
+            return new DemoTableFile(path, revision);
         }
 
         private void CheckRevision()
         {
-            if (!File.ReadAllBytes(path).SequenceEqual(revision))
+            if (!revision.Matches(path))
                 throw new IOException("Файл изменился в другом окне. Сохраните локальные правки в отдельную копию.");
         }
 
-        private XDocument Snapshot()
+        private void Snapshot(XmlWriter writer)
         {
-            var audit = new XElement(previousAudit);
-            audit.Add(Session.Audit.Skip(savedAuditCount).Select(WriteAudit));
-            var snapshot = BuildSnapshot(Session.View(), audit);
-            snapshot.Root.Add(new XElement("source", SourceRows.Values.Select(WriteRow)));
-            return snapshot;
+            WriteSnapshot(writer, Session.View(), SourceRows.Values, revision, Session.Audit.Skip(savedAuditCount));
         }
 
         internal void SaveCopy(string destination)
@@ -95,7 +199,7 @@ namespace Kvant.Editor
             {
                 if (File.Exists(destination) || File.Exists(destination + ".bak"))
                     throw new IOException("Выберите новое имя копии.");
-                Publish(destination, Snapshot(), false);
+                Publish(destination, false, Snapshot, false);
             }
         }
 
@@ -105,10 +209,8 @@ namespace Kvant.Editor
             {
                 CheckRevision();
                 if (Session.Audit.Count == savedAuditCount && !SourceChanged) return;
-                var snapshot = Snapshot();
-                revision = Publish(path, snapshot, true);
+                revision = Publish(path, true, Snapshot);
                 SourceChanged = false;
-                previousAudit = new XElement(snapshot.Root.Element("audit"));
                 savedAuditCount = Session.Audit.Count;
             }
         }
@@ -124,11 +226,11 @@ namespace Kvant.Editor
         internal static DemoTableFile OpenOrRecover(string path, Func<string, bool> confirm)
         {
             path = FullPath(path);
-            byte[] current = null;
+            Revision current = null;
             try
             {
-                current = File.ReadAllBytes(path);
-                return new DemoTableFile(path, current, Parse(current));
+                current = Revision.Load(path);
+                return new DemoTableFile(path, current);
             }
             catch (Exception ex)
             {
@@ -138,16 +240,16 @@ namespace Kvant.Editor
             }
             using (Lock(path))
             {
-                byte[] backup = File.ReadAllBytes(path + ".bak");
-                var snapshot = Parse(backup);
-                var previous = new DemoTableFile(path, backup, snapshot);
+                var backup = Revision.Load(path + ".bak");
+                var previous = new DemoTableFile(path, backup);
                 previous.History().Count();
                 string damaged = current == null ? null : path + "." + Guid.NewGuid().ToString("N") + ".damaged";
                 if (!confirm(damaged)) return null;
-                if ((current == null ? File.Exists(path) : !File.ReadAllBytes(path).SequenceEqual(current)) ||
-                    !File.ReadAllBytes(path + ".bak").SequenceEqual(backup))
+                if ((current == null ? File.Exists(path) : !current.Matches(path)) ||
+                    !backup.Matches(path + ".bak"))
                     throw new IOException("Во время восстановления файлы изменились. Откройте таблицу заново.");
-                previous.revision = Publish(path, snapshot, current != null, damaged);
+                using (var saved = backup.Open())
+                    Stage(path, current != null, stream => saved.CopyTo(stream, 16384), false, damaged);
                 return previous;
             }
         }
@@ -159,22 +261,20 @@ namespace Kvant.Editor
             using (Lock(path))
             {
                 CheckRevision();
-                var current = Parse(revision);
-                var backupData = File.ReadAllBytes(path + ".bak");
-                var backup = Parse(backupData);
-                var previous = new DemoTableFile(path, backupData, backup);
-                var before = ReadRows(current).ToDictionary(row => row.Id);
-                var after = ReadRows(backup).ToDictionary(row => row.Id);
+                var current = LastSaved();
+                var previous = new DemoTableFile(path, Revision.Load(path + ".bak"));
+                var before = current.Session.Rows.ToDictionary(row => row.Id);
+                var after = previous.Session.Rows.ToDictionary(row => row.Id);
                 var changes = Differences(before, after);
-                var audit = new XElement(current.Root.Element("audit"));
+                var audit = new List<AuditEntry>();
                 var sourceChanges = Differences(SourceRows, previous.SourceRows);
                 if (sourceChanges.Count != 0)
-                    audit.Add(WriteAudit(new AuditEntry("Восстановление источника · " + reason.Trim(), sourceChanges)));
+                    audit.Add(new AuditEntry("Восстановление источника · " + reason.Trim(), sourceChanges));
                 if (changes.Count != 0 || sourceChanges.Count == 0)
-                    audit.Add(WriteAudit(new AuditEntry(reason.Trim(), changes)));
-                var restored = BuildSnapshot(after.Values.OrderBy(row => row.Id), audit);
-                restored.Root.Add(new XElement("source", previous.SourceRows.Values.Select(WriteRow)));
-                return new DemoTableFile(path, Publish(path, restored, true), restored);
+                    audit.Add(new AuditEntry(reason.Trim(), changes));
+                var restored = Publish(path, true, writer => WriteSnapshot(writer,
+                    after.Values.OrderBy(row => row.Id), previous.SourceRows.Values, revision, audit));
+                return new DemoTableFile(path, restored);
             }
         }
 
@@ -204,26 +304,29 @@ namespace Kvant.Editor
             return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
 
-        private static byte[] Publish(string path, XDocument snapshot, bool replace, string preserveAs = null)
+        private static Revision Publish(string path, bool replace, Action<XmlWriter> write, bool keep = true)
         {
-            byte[] data;
-            using (var buffer = new MemoryStream())
-            {
-                using (var writer = XmlWriter.Create(buffer, new XmlWriterSettings
-                {
-                    NewLineHandling = NewLineHandling.Entitize
-                }))
-                    snapshot.Save(writer);
-                data = buffer.ToArray();
-            }
+            return Stage(path, replace, stream => {
+                using (var writer = XmlWriter.Create(stream, new XmlWriterSettings { NewLineHandling = NewLineHandling.Entitize }))
+                    write(writer);
+            }, keep, null);
+        }
 
+        private static Revision Stage(string path, bool replace, Action<Stream> write, bool keep, string preserveAs)
+        {
             string staged = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                Revision data = null;
+                using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
                 {
-                    stream.Write(data, 0, data.Length);
+                    write(stream);
                     stream.Flush(true);
+                    if (keep)
+                    {
+                        stream.Position = 0;
+                        data = new Revision(stream);
+                    }
                 }
                 if (replace) File.Replace(staged, path, preserveAs ?? path + ".bak");
                 else File.Move(staged, path);
@@ -235,73 +338,133 @@ namespace Kvant.Editor
             }
         }
 
-        private static XDocument BuildSnapshot(IEnumerable<Measurement> rows, XElement audit)
+        private static void WriteSnapshot(XmlWriter writer, IEnumerable<Measurement> rows,
+            IEnumerable<Measurement> source, Revision saved, IEnumerable<AuditEntry> additions)
         {
-            return new XDocument(new XElement("kvant-demo", new XAttribute("version", "1"),
-                new XElement("rows", rows.Select(WriteRow)), audit));
+            writer.WriteStartElement("kvant-demo");
+            writer.WriteAttributeString("version", "1");
+            writer.WriteStartElement("rows");
+            foreach (var row in rows) WriteRow(writer, row);
+            writer.WriteEndElement();
+            writer.WriteStartElement("audit");
+            if (saved != null)
+            {
+                using (var reader = Reader(saved))
+                {
+                    if (!SeekAudit(reader)) throw new InvalidDataException("Missing audit.");
+                    if (!reader.IsEmptyElement)
+                    {
+                        reader.Read();
+                        while (!reader.EOF && !(reader.NodeType == XmlNodeType.EndElement && reader.Depth == 1))
+                            writer.WriteNode(reader, false);
+                    }
+                }
+            }
+            foreach (var entry in additions) WriteAudit(writer, entry);
+            writer.WriteEndElement();
+            if (source != null)
+            {
+                writer.WriteStartElement("source");
+                foreach (var row in source) WriteRow(writer, row);
+                writer.WriteEndElement();
+            }
+            writer.WriteEndElement();
         }
 
-        private static XDocument Parse(byte[] data)
+        private static IEnumerable<Measurement> ReadRows(XmlReader section)
         {
-            using (var stream = new MemoryStream(data))
-            using (var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit }))
+            while (section.Read())
             {
-                var document = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
-                if (document.Root == null || document.Root.Name != "kvant-demo" ||
-                    (string)document.Root.Attribute("version") != "1" ||
-                    document.Root.Elements("rows").Count() != 1 || document.Root.Elements("audit").Count() != 1)
-                    throw new InvalidDataException("Unknown demo table format.");
-                return document;
+                if (section.Depth != 1 || section.NodeType != XmlNodeType.Element ||
+                    section.Name != "row" || section.NamespaceURI != "") continue;
+                int id = XmlConvert.ToInt32(section.GetAttribute("id"));
+                using (var row = section.ReadSubtree())
+                    yield return new Measurement(id, ReadFields(row));
             }
         }
 
-        private static IEnumerable<Measurement> ReadRows(XDocument document)
+        private static IEnumerable<KeyValuePair<string, object>> ReadFields(XmlReader row)
         {
-            return document.Root.Element("rows").Elements("row").Select(ReadRow);
+            row.Read();
+            row.Read();
+            while (!row.EOF)
+            {
+                if (row.Depth == 1 && row.NodeType == XmlNodeType.Element && row.Name == "field" && row.NamespaceURI == "")
+                {
+                    var name = row.GetAttribute("name");
+                    var type = row.GetAttribute("type");
+                    var value = row.ReadElementContentAsString();
+                    yield return new KeyValuePair<string, object>(name == null ? null : row.NameTable.Add(name), ReadValue(type, value));
+                }
+                else row.Read();
+            }
         }
 
         private static Measurement ReadRow(XElement node)
         {
             return new Measurement((int)node.Attribute("id"), node.Elements("field").Select(field =>
-                new KeyValuePair<string, object>((string)field.Attribute("name"), ReadValue(field))));
+                new KeyValuePair<string, object>((string)field.Attribute("name"), ReadValue((string)field.Attribute("type"), field.Value))));
         }
 
-        private static XElement WriteRow(Measurement row)
+        private static void WriteRow(XmlWriter writer, Measurement row)
         {
-            return new XElement("row", new XAttribute("id", row.Id), row.CopyFields().Select(pair =>
+            writer.WriteStartElement("row");
+            writer.WriteAttributeString("id", XmlConvert.ToString(row.Id));
+            foreach (var pair in row.FieldValues)
             {
                 TypeCode type = Convert.GetTypeCode(pair.Value);
                 object value = pair.Value;
                 if (type == TypeCode.Double) value = BitConverter.DoubleToInt64Bits((double)value);
                 if (type == TypeCode.DateTime) value = ((DateTime)value).ToBinary();
-                return new XElement("field", new XAttribute("name", pair.Key), new XAttribute("type", type),
-                    Convert.ToString(value, CultureInfo.InvariantCulture));
-            }));
+                writer.WriteStartElement("field");
+                writer.WriteAttributeString("name", pair.Key);
+                writer.WriteAttributeString("type", type.ToString());
+                writer.WriteString(Convert.ToString(value, CultureInfo.InvariantCulture));
+                writer.WriteEndElement();
+            }
+            writer.WriteEndElement();
         }
 
-        private static object ReadValue(XElement field)
+        private static object ReadValue(string type, string value)
         {
-            switch ((string)field.Attribute("type"))
+            switch (type)
             {
                 case "Empty": return null;
-                case "String": return field.Value;
-                case "DateTime": return DateTime.FromBinary((long)field);
-                case "Double": return BitConverter.Int64BitsToDouble((long)field);
-                case "Int32": return (int)field;
-                case "Int16": return checked((short)(int)field);
-                case "Byte": return checked((byte)(int)field);
-                case "Boolean": return Boolean.Parse(field.Value);
+                case "String": return value;
+                case "DateTime": return DateTime.FromBinary(XmlConvert.ToInt64(value));
+                case "Double": return BitConverter.Int64BitsToDouble(XmlConvert.ToInt64(value));
+                case "Int32": return XmlConvert.ToInt32(value);
+                case "Int16": return XmlConvert.ToInt16(value);
+                case "Byte": return XmlConvert.ToByte(value);
+                case "Boolean": return Boolean.Parse(value);
                 default: throw new InvalidDataException("Unknown demo field type.");
             }
         }
 
-        private static XElement WriteAudit(AuditEntry entry)
+        private static void WriteAudit(XmlWriter writer, AuditEntry entry)
         {
-            return new XElement("entry", new XAttribute("utc", entry.UtcTime),
-                new XElement("reason", entry.Reason), entry.Changes.Select(change =>
-                    new XElement("change", new XAttribute("id", change.Id),
-                        change.Before == null ? null : new XElement("before", WriteRow(change.Before)),
-                        change.After == null ? null : new XElement("after", WriteRow(change.After)))));
+            writer.WriteStartElement("entry");
+            writer.WriteAttributeString("utc", XmlConvert.ToString(entry.UtcTime, XmlDateTimeSerializationMode.RoundtripKind));
+            writer.WriteElementString("reason", entry.Reason);
+            foreach (var change in entry.Changes)
+            {
+                writer.WriteStartElement("change");
+                writer.WriteAttributeString("id", XmlConvert.ToString(change.Id));
+                if (change.Before != null)
+                {
+                    writer.WriteStartElement("before");
+                    WriteRow(writer, change.Before);
+                    writer.WriteEndElement();
+                }
+                if (change.After != null)
+                {
+                    writer.WriteStartElement("after");
+                    WriteRow(writer, change.After);
+                    writer.WriteEndElement();
+                }
+                writer.WriteEndElement();
+            }
+            writer.WriteEndElement();
         }
     }
 }

@@ -58,6 +58,34 @@ internal sealed partial class DemoWindow
         get { return grid.Columns.GetFirstColumn(DataGridViewElementStates.Visible).Index; }
     }
 
+    private void JournalValue(object sender, DataGridViewCellValueEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.RowIndex >= grid.Records.Count) return;
+        var row = grid.Records[e.RowIndex];
+        if (e.ColumnIndex == 0) e.Value = row.Id;
+        else if (e.ColumnIndex <= Fields.Length) e.Value = DisplayValue(row, Fields[e.ColumnIndex - 1]);
+        else if (e.ColumnIndex == Fields.Length + 1) e.Value = ExternalId(row);
+        else
+        {
+            Measurement original;
+            var local = file.Session.GetRow(row.Id);
+            e.Value = local == null ? "Удалено локально" :
+                !file.SourceRows.TryGetValue(row.Id, out original) ? "Локальная строка" :
+                original.HasSameValues(local) ? "Источник" : viewingSource ? "Есть правки" : "Изменено";
+        }
+    }
+
+    private Measurement ChangedField(int index, int column)
+    {
+        if (viewingSource || index < 0 || index >= grid.Records.Count || column < 1 || column > Fields.Length)
+            return null;
+        var row = grid.Records[index];
+        Measurement original;
+        if (!file.SourceRows.TryGetValue(row.Id, out original) || ReferenceEquals(original, row)) return null;
+        string field = Fields[column - 1];
+        return Equals(FieldValue(original, field), FieldValue(row, field)) ? null : original;
+    }
+
     private void ConfigureJournalGrid()
     {
         lettering = new JournalLettering();
@@ -67,6 +95,12 @@ internal sealed partial class DemoWindow
         MinimumSize = new Size(590, 445);
         ClientSize = new Size(600, Math.Min(512,Screen.PrimaryScreen.WorkingArea.Height - 44));
         JournalStyle(grid);
+        grid.VirtualMode = true;
+        grid.CellValueNeeded += JournalValue;
+        grid.CellToolTipTextNeeded += delegate(object sender, DataGridViewCellToolTipTextNeededEventArgs e) {
+            var original = ChangedField(e.RowIndex, e.ColumnIndex);
+            if (original != null) e.ToolTipText = "В источнике: " + DisplayValue(original, Fields[e.ColumnIndex - 1]);
+        };
         grid.AccessibleName = "Дежурная таблица";
         grid.AllowUserToOrderColumns = false;
         int[] widths = { 65,65,84,51,66,77,53,65,78,73,77,77,82 };
@@ -86,6 +120,7 @@ internal sealed partial class DemoWindow
         grid.DataError += EditError;
         grid.CellFormatting += delegate(object sender, DataGridViewCellFormattingEventArgs e) {
             if (e.RowIndex < 0 || e.ColumnIndex < 0 || e.Value == null) return;
+            if (ChangedField(e.RowIndex, e.ColumnIndex) != null) e.CellStyle.BackColor = Color.PaleGoldenrod;
             var field = grid.Columns[e.ColumnIndex].Name;
             if (field != "Conc" && field != "ProbaConc" && field != "SKO" && field != "RSKO") return;
             var text = e.Value as string;

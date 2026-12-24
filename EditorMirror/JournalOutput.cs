@@ -30,19 +30,19 @@ internal sealed partial class DemoWindow
     private Measurement[] OutputRows()
     {
         if (!grid.EndEdit()) return null;
-        var rows = grid.Rows.Cast<DataGridViewRow>().Where(r => !r.IsNewRow && r.Visible).ToArray();
-        if (rows.Length == 0) throw new InvalidOperationException("В выборке нет строк.");
-        int count = rows.Count(r => r.Selected);
-        if (count > 0 && count < rows.Length)
+        var rows = grid.Records;
+        if (rows.Count == 0) throw new InvalidOperationException("В выборке нет строк.");
+        int count = grid.Rows.GetRowCount(DataGridViewElementStates.Selected);
+        if (count > 0 && count < rows.Count)
         {
             var answer = MessageBox.Show(this, "Вывести только выделенные строки (" + count + ")?\n" +
-                "«Нет» — вся текущая выборка (" + rows.Length + ").", "Дежурная таблица",
+                "«Нет» — вся текущая выборка (" + rows.Count + ").", "Дежурная таблица",
                 MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
             if (answer == DialogResult.Cancel) return null;
-            if (answer == DialogResult.Yes) rows = rows.Where(r => r.Selected).ToArray();
+            if (answer == DialogResult.Yes)
+                return grid.SelectedRows.Cast<DataGridViewRow>().OrderBy(r => r.Index).Select(r => rows[r.Index]).ToArray();
         }
-        var values = viewingSource ? file.SourceRows : file.Session.View().ToDictionary(r => r.Id);
-        return rows.Select(r => values[(int)r.Cells[0].Value]).ToArray();
+        return rows.ToArray();
     }
 
     private string OutputMode { get { return viewingSource ? "Исходные значения" : "Мои правки"; } }

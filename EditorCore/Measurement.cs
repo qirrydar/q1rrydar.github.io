@@ -13,7 +13,8 @@ namespace Kvant.Editor
         {
             if (values == null) throw new ArgumentNullException("values");
             Id = id;
-            fields = new Dictionary<string, object>(StringComparer.Ordinal);
+            var collection = values as ICollection<KeyValuePair<string, object>>;
+            fields = new Dictionary<string, object>(collection == null ? 0 : collection.Count, StringComparer.Ordinal);
             foreach (var pair in values)
             {
                 if (pair.Key == "ID") throw new ArgumentException("Supply ID separately.");
@@ -21,6 +22,15 @@ namespace Kvant.Editor
                 fields.Add(pair.Key, pair.Value);
             }
         }
+
+        // Only internal, already validated immutable snapshots can share storage.
+        private Measurement(Dictionary<string, object> snapshot, int id)
+        {
+            fields = snapshot;
+            Id = id;
+        }
+
+        internal Measurement WithId(int id) { return new Measurement(fields, id); }
 
         public int Id { get; private set; }
         public DateTime? Timestamp { get { return (DateTime?)Get("DT"); } }
@@ -31,6 +41,24 @@ namespace Kvant.Editor
         {
             object value;
             return fields.TryGetValue(field, out value) ? value : null;
+        }
+
+        internal IEnumerable<KeyValuePair<string, object>> FieldValues
+        {
+            get { foreach (var pair in fields) yield return pair; }
+        }
+
+        // A missing optional field and an explicit null can compare equal for display,
+        // but the stored schema must match before two immutable rows share storage.
+        internal bool HasIdenticalFields(Measurement other)
+        {
+            if (Id != other.Id || fields.Count != other.fields.Count) return false;
+            foreach (var pair in fields)
+            {
+                object value;
+                if (!other.fields.TryGetValue(pair.Key, out value) || !SameValue(pair.Value, value)) return false;
+            }
+            return true;
         }
 
         public IDictionary<string, object> CopyFields()
@@ -45,10 +73,10 @@ namespace Kvant.Editor
             ValidateValue(field, value);
             if (SameValue(Get(field), value)) return this;
 
-            var updated = CopyFields();
+            var updated = new Dictionary<string, object>(fields, StringComparer.Ordinal);
             if (value == null && Optional.Contains(field)) updated.Remove(field);
             else updated[field] = value;
-            return new Measurement(Id, updated);
+            return new Measurement(updated, Id);
         }
 
         private static readonly HashSet<string> Optional = new HashSet<string> {

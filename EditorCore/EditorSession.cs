@@ -54,6 +54,7 @@ namespace Kvant.Editor
         }
 
         public ReadOnlyCollection<AuditEntry> Audit { get { return audit.AsReadOnly(); } }
+        internal IEnumerable<Measurement> Rows { get { return current.Values; } }
         public bool CanUndo { get { return undo.Count != 0; } }
         public int ChangedCount { get { return PendingChanges().Count; } }
 
@@ -75,18 +76,25 @@ namespace Kvant.Editor
         public IList<Measurement> View(string search = null, string element = null,
             DateTime? from = null, DateTime? through = null)
         {
+            return Filter(current.Values, search, element, from, through, false).ToList().AsReadOnly();
+        }
+
+        internal static IEnumerable<Measurement> Filter(IEnumerable<Measurement> rows, string search, string element,
+            DateTime? from, DateTime? through, bool oldestFirst)
+        {
             if (from.HasValue && through.HasValue && from.Value.Date > through.Value.Date)
                 throw new ArgumentException("Start date is after end date.");
 
-            return current.Values.Where(row =>
+            var filtered = rows.Where(row =>
                 (String.IsNullOrEmpty(search) ||
                     Contains(row.Name, search) || Contains(row.Element, search)) &&
                 (String.IsNullOrEmpty(element) ||
                     String.Equals(row.Element, element, StringComparison.OrdinalIgnoreCase)) &&
                 (!from.HasValue || (row.Timestamp.HasValue && row.Timestamp.Value.Date >= from.Value.Date)) &&
-                (!through.HasValue || (row.Timestamp.HasValue && row.Timestamp.Value.Date <= through.Value.Date)))
-                .OrderByDescending(row => row.Timestamp)
-                .ThenBy(row => row.Id).ToList().AsReadOnly();
+                (!through.HasValue || (row.Timestamp.HasValue && row.Timestamp.Value.Date <= through.Value.Date)));
+            return oldestFirst
+                ? filtered.OrderBy(row => row.Timestamp == null).ThenBy(row => row.Timestamp).ThenBy(row => row.Id)
+                : filtered.OrderByDescending(row => row.Timestamp).ThenBy(row => row.Id);
         }
 
         public void Add(Measurement row, string reason)

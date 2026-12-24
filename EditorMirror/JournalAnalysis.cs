@@ -209,9 +209,9 @@ internal sealed partial class DemoWindow
                 double? limit = (double?)MirrorSource.ParseNumber(input.Text);
                 if (limit < 0) throw new FormatException("Предел должен быть неотрицательным.");
                 int checks = 0;
-                foreach (DataGridViewRow line in grid.Rows)
+                for (int index = 0; index < grid.Records.Count; index++)
                 {
-                    var row = (Measurement)line.Tag;
+                    var row = grid.Records[index];
                     var values = JournalMath.Decode((string)row.Get("Replicates"));
                     double? relative = (double?)row.Get("RSKO");
                     var issues = new List<string>();
@@ -227,8 +227,8 @@ internal sealed partial class DemoWindow
                     else if (relative < 0 || (double?)row.Get("SKO") < 0) issues.Add("отрицательное отклонение");
                     else if (limit.HasValue && relative > limit) issues.Add("ОСКО выше предела");
                     if (issues.Count > 0) checks++;
-                    indices.Add(line.Index);
-                    list.Items.Add(String.Format("{0}. {1}   {2}   {3}   ОСКО {4}   {5}", line.Index+1, DisplayValue(row,"DT"),row.Name,
+                    indices.Add(index);
+                    list.Items.Add(String.Format("{0}. {1}   {2}   {3}   ОСКО {4}   {5}", index+1, DisplayValue(row,"DT"),row.Name,
                         row.Element, FormatValue(relative), String.Join(", ", issues)));
                 }
                 summary.Text = "Строк " + indices.Count + "    Требуют проверки " + checks;

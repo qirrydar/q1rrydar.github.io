@@ -143,19 +143,9 @@ internal sealed partial class DemoWindow
         int id = (int)line.Cells[0].Value;
         var local = file.Session.GetRow(id);
         if (local == null) return;
-        Measurement baseline;
-        file.SourceRows.TryGetValue(id, out baseline);
-        line.Tag = local;
-        foreach (string field in Fields)
-        {
-            var cell = line.Cells[field];
-            cell.Value = DisplayValue(local, field);
-            bool edited = baseline != null && !Equals(FieldValue(baseline,field), FieldValue(local,field));
-            cell.Style.BackColor = edited ? Color.PaleGoldenrod : Color.Empty;
-            cell.Style.SelectionBackColor = Color.Empty;
-            cell.ToolTipText = edited ? "В источнике: " + DisplayValue(baseline,field) : "";
-        }
-        line.Cells["State"].Value = baseline == null ? "Локальная строка" : baseline.HasSameValues(local) ? "Источник" : "Изменено";
+        // CellParsing has already committed all dependent fields to the session.
+        grid.Records[line.Index] = local;
+        grid.InvalidateRow(line.Index);
         status.Text = "Мои правки · Строк: " + grid.Rows.Count + (IsDirty ? " · Не сохранено" : " · Сохранено");
         ShowFactors(local);
     }

@@ -71,7 +71,14 @@ internal static class JournalMath
 
     internal static Measurement Summary(Measurement row, double[] values)
     {
-        double? mean = null, deviation = null, relative = null;
+        double? mean, deviation, relative;
+        Statistics(values, out mean, out deviation, out relative);
+        return row.WithValue("Conc", mean).WithValue("SKO", deviation).WithValue("RSKO", relative);
+    }
+
+    internal static void Statistics(double[] values, out double? mean, out double? deviation, out double? relative)
+    {
+        mean = deviation = relative = null;
         if (values.Length != 0)
         {
             double scale = values.Max(x => Math.Abs(x));
@@ -92,7 +99,6 @@ internal static class JournalMath
                 if (m != 0) relative = Finite(100 * s / Math.Abs(m));
             }
         }
-        return row.WithValue("Conc", mean).WithValue("SKO", deviation).WithValue("RSKO", relative);
     }
 
     internal static Measurement RememberSample(Measurement row)

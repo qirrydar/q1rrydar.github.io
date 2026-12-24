@@ -87,7 +87,7 @@ internal static class MirrorSource
                 try
                 {
                     string[] cells = row.Cells;
-                    var values = new Dictionary<string, object>();
+                    var values = new Dictionary<string, object>(ExportFields.Length + 2);
                     double[] series = null;
                     for (int i = 0; i < ExportFields.Length; i++)
                     {
@@ -107,9 +107,11 @@ internal static class MirrorSource
                     if (series != null && series.Length > 0)
                     {
                         // Only fill empty summaries. Never discard an explicit result from the source.
-                        var calculated = JournalMath.Series(new Measurement(0, values), series);
-                        foreach (var field in new[] { "Conc", "SKO", "RSKO" })
-                            if (values[field] == null) values[field] = calculated.Get(field);
+                        double? mean, deviation, relative;
+                        JournalMath.Statistics(series, out mean, out deviation, out relative);
+                        if (values["Conc"] == null) values["Conc"] = mean;
+                        if (values["SKO"] == null) values["SKO"] = deviation;
+                        if (values["RSKO"] == null) values["RSKO"] = relative;
                     }
                     else if (id >= 0 && columns.Take(4).All(i => String.IsNullOrWhiteSpace(cells[i])))
                         throw new FormatException("Есть ID, но нет данных измерения. Проверьте выгрузку. Таблица не изменена.");
@@ -151,15 +153,16 @@ internal static class MirrorSource
         }
     }
 
+    private static readonly string[] dates = { "d.M.yyyy", "yyyy-MM-dd" };
+    private static readonly string[] times = { "H:mm", "H:mm:ss.FFFFFFF" };
+    private static readonly string[] formats = dates.Concat(from day in dates from clock in times
+        from separator in new[] { " ", "'T'" } select day + separator + clock).ToArray();
+
     internal static object ParseDate(string date, string time)
     {
         date = date.Trim();
         time = time.Trim();
         if (date.Length == 0 && time.Length == 0) return null;
-        string[] dates = { "d.M.yyyy", "yyyy-MM-dd" };
-        string[] times = { "H:mm", "H:mm:ss.FFFFFFF" };
-        var formats = dates.Concat(from day in dates from clock in times
-            from separator in new[] { " ", "'T'" } select day + separator + clock).ToArray();
         DateTime value;
         if (time.Length != 0 && DateTime.TryParseExact(date, dates, CultureInfo.InvariantCulture, DateTimeStyles.None, out value))
             date += " " + time;
@@ -229,8 +232,7 @@ internal static class MirrorSource
     {
         if (match == null) match = ImportMatch.Create(file,rows);
         var keys = new HashSet<string>(file.SourceRows.Values.Select(row => (string)row.Get(SourceKey)));
-        var local = file.Session.View().ToDictionary(row => row.Id);
-        int nextId = Math.Max(0, file.SourceRows.Keys.Concat(local.Keys).DefaultIfEmpty().Max());
+        int nextId = Math.Max(0, file.SourceRows.Keys.Concat(file.Session.Rows.Select(row => row.Id)).DefaultIfEmpty().Max());
         var updates = new List<Measurement>();
         var changes = new List<RowChange>();
         var sourceOnly = new List<RowChange>();
@@ -239,23 +241,22 @@ internal static class MirrorSource
             var old = match.Previous(incoming);
             if (old == null)
             {
-                var fields = incoming.CopyFields();
-                if (!keys.Add((string)fields[SourceKey]))
+                var added = incoming.WithId(checked(++nextId));
+                string key = (string)incoming.Get(SourceKey);
+                if (!keys.Add(key))
                 {
-                    if (!((string)fields[SourceKey]).StartsWith("row:",StringComparison.Ordinal))
+                    if (!key.StartsWith("row:", StringComparison.Ordinal))
                         throw new FormatException("Повторяется ID измерения.");
                     // A genuinely new row can now contain the original values of an edited one.
                     string fresh = "row:" + Guid.NewGuid().ToString("N");
                     keys.Add(fresh);
-                    fields[SourceKey] = fresh;
+                    added = added.WithValue(SourceKey, fresh);
                 }
-                var added = new Measurement(checked(++nextId), fields);
                 updates.Add(added);
                 changes.Add(new RowChange(null, added));
                 continue;
             }
-            Measurement current;
-            local.TryGetValue(old.Id, out current);
+            var current = file.Session.GetRow(old.Id);
             CheckBlank(old, current, incoming, supplied);
             var merged = current;
             var latest = old;

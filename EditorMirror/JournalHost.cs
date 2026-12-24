@@ -10,8 +10,8 @@ internal static partial class KvantBridge
 {
     internal static IntPtr JournalFor(int pid)
     {
-        var forms = Windows("TTFreeMeasureForm",IntPtr.Zero).Where(w => Pid(w) == pid).ToArray();
-        if (forms.Length != 1 || Caption(forms[0]) != "Дежурная таблица") return IntPtr.Zero;
+        var forms = Windows("TTFreeMeasureForm", IntPtr.Zero, pid);
+        if (forms.Count != 1 || Caption(forms[0]) != "Дежурная таблица") return IntPtr.Zero;
         return forms[0];
     }
 

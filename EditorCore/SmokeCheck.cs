@@ -85,6 +85,36 @@ internal static class SmokeCheck
         Console.WriteLine("Editor core checks passed.");
     }
 
+    private static void CheckRevision(string path)
+    {
+        var fields = Example(1, Morning, "Cu").CopyFields();
+        fields["KvantSourceKey"] = "id:1";
+        fields["Name"] = new string('a', 20000) + " & < >\r\n";
+        var file = DemoTableFile.Create(path, new[] { new Measurement(1, fields) });
+        Require(ReferenceEquals(file.SourceRows[1], file.Session.GetRow(1)), "Unmodified snapshot was duplicated.");
+        file.Session.Edit(new[] { 1 }, "Name", "edited", "first");
+        file.Save();
+        // Simulate an older document that stored the source only in its history.
+        var doc = XDocument.Load(path, LoadOptions.PreserveWhitespace);
+        doc.Root.Element("source").Remove();
+        using (var writer = System.Xml.XmlWriter.Create(path, new System.Xml.XmlWriterSettings {
+            NewLineHandling = System.Xml.NewLineHandling.Entitize }))
+            doc.Save(writer);
+        file = DemoTableFile.Open(path);
+        file.Session.Edit(new[] { 1 }, "Name", "second", "next");
+        file.Save();
+        var reopened = DemoTableFile.Open(path);
+        var history = reopened.History().ToArray();
+        Require(reopened.Session.GetRow(1).Name == "second" && reopened.SourceRows[1].Name == (string)fields["Name"] &&
+            history.Length == 2 && history[0].Reason == "next" && history[1].Changes[0].Before.Name == (string)fields["Name"],
+            "A streaming save changed the source or lost history.");
+        var external = File.ReadAllBytes(path);
+        external[external.Length - 1] = (byte)' ';
+        File.WriteAllBytes(path, external);
+        try { reopened.Save(); throw new InvalidOperationException("Missed same-size external edit."); }
+        catch (IOException) { Require(File.ReadAllBytes(path).SequenceEqual(external), "Overwrote external edit."); }
+    }
+
     private static void CheckPersistence(Measurement[] records)
     {
         string directory = Path.Combine(Path.GetTempPath(), "kvant-demo-" + Guid.NewGuid().ToString("N"));
@@ -92,6 +122,7 @@ internal static class SmokeCheck
         string path = Path.Combine(directory, "check.kvantdemo");
         try
         {
+            CheckRevision(Path.Combine(directory, "history.kvantdemo"));
             var file = DemoTableFile.Create(path, records);
             var outdated = DemoTableFile.Open(path);
             string name = "Учебная проба\r\n  ";

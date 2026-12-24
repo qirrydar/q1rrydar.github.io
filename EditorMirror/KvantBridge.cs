@@ -41,12 +41,13 @@ internal static partial class KvantBridge
         return id;
     }
 
-    private static List<IntPtr> Windows(string cls, IntPtr parent)
+    private static List<IntPtr> Windows(string cls, IntPtr parent, int ownerPid = 0)
     {
         var list = new List<IntPtr>();
+        var name = new StringBuilder(80);
         Visitor visit = delegate(IntPtr w, IntPtr param) {
-            var name = new StringBuilder(80);
-            if (IsWindowVisible(w) && GetClassName(w, name, name.Capacity) != 0 && name.ToString() == cls) list.Add(w);
+            if (!IsWindowVisible(w) || (ownerPid != 0 && Pid(w) != ownerPid)) return true;
+            if (GetClassName(w, name, name.Capacity) == cls.Length && name.ToString() == cls) list.Add(w);
             return true;
         };
         if (parent == IntPtr.Zero) EnumWindows(visit, IntPtr.Zero);

@@ -7,8 +7,8 @@ using System.Linq;
 using System.Windows.Forms;
 using Kvant.Editor;
 
-[assembly: System.Reflection.AssemblyVersion("0.24.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.24.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.25.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.25.0.0")]
 
 internal static class Program
 {
@@ -168,7 +168,7 @@ internal sealed partial class DemoWindow : Form
 {
     private readonly string[] Fields = { "DT", "Name", "Element", "Conc", "Razm", "SKO", "ProbaConc", "ProbaRazm" };
     private readonly string[] Titles = { "Дата и время", "Название", "Элемент", "В образце", "Ед. образца", "СКО", "В пробе", "Ед. пробы" };
-    private readonly DataGridView grid = new MeasurementGrid();
+    private readonly MeasurementGrid grid = new MeasurementGrid();
     private readonly TextBox search = new TextBox { Width = 170 };
     private readonly TextBox element = new TextBox { Width = 48 };
     private readonly DateTimePicker from = MakeDateFilter();
@@ -351,7 +351,8 @@ internal sealed partial class DemoWindow : Form
             item.Enabled = !source || item.Text == "Копировать строки" || item.Text == "Сохранить" || item.Text == "Журнал" || item.Text == "Копии";
         RefreshRows();
         if (selected.Count == 0) return;
-        var matches = grid.Rows.Cast<DataGridViewRow>().Where(row => selected.Contains((int)row.Cells[0].Value)).ToArray();
+        var matches = Enumerable.Range(0, grid.Records.Count).Where(i => selected.Contains(grid.Records[i].Id))
+            .Select(i => grid.Rows[i]).ToArray();
         grid.ClearSelection();
         if (matches.Length == 0) return;
         grid.CurrentCell = matches[0].Cells[column];
@@ -857,6 +858,7 @@ internal sealed partial class DemoWindow : Form
     private void FillRows()
     {
         grid.Rows.Clear();
+        grid.Records.Clear();
         DateTime? start = from.Checked ? (DateTime?)from.Value.Date : null;
         DateTime? end = through.Checked ? (DateTime?)through.Value.Date : null;
         if (start > end)
@@ -864,65 +866,42 @@ internal sealed partial class DemoWindow : Form
             status.Text = "Начальная дата позже конечной.";
             return;
         }
-        var session = viewingSource ? new EditorSession(file.SourceRows.Values) : file.Session;
-        IEnumerable<Measurement> rows = session.View(search.Text, element.Text, start, end);
-        Dictionary<int, Measurement> local = null;
-        var changed = new HashSet<int>();
         if (mirror)
         {
-            local = file.Session.View().ToDictionary(r => r.Id);
+            var changed = new HashSet<int>();
             foreach (var original in file.SourceRows.Values)
-            {
-                Measurement current;
-                if (!local.TryGetValue(original.Id, out current) || !original.HasSameValues(current))
-                    changed.Add(original.Id);
-            }
-            changed.UnionWith(local.Keys.Where(id => !file.SourceRows.ContainsKey(id)));
+                if (!original.HasSameValues(file.Session.GetRow(original.Id))) changed.Add(original.Id);
+            foreach (var local in file.Session.Rows)
+                if (!file.SourceRows.ContainsKey(local.Id)) changed.Add(local.Id);
+            IEnumerable<Measurement> rows = viewingSource ? file.SourceRows.Values : file.Session.Rows;
             if (differences.Checked) rows = rows.Where(r => changed.Contains(r.Id));
-            if (oldestFirst) rows = rows.OrderBy(r => r.Timestamp == null).ThenBy(r => r.Timestamp).ThenBy(r => r.Id);
+            grid.Records.AddRange(EditorSession.Filter(rows, search.Text, element.Text, start, end, oldestFirst));
             grid.Columns["DT"].HeaderCell.SortGlyphDirection = oldestFirst ? SortOrder.Ascending : SortOrder.Descending;
+            grid.RowCount = grid.Records.Count;
+            status.Text = String.Format("{0} · Строк: {1} · Отличий: {2} · {3}", viewingSource ? "Источник" : "Мои правки",
+                grid.Rows.Count, changed.Count, IsDirty ? "Не сохранено" : "Сохранено");
+            return;
         }
-        var changes = mirror ? null : file.Session.PendingChanges().ToDictionary(change => change.Id);
-        foreach (var row in rows)
+
+        var changes = file.Session.PendingChanges().ToDictionary(change => change.Id);
+        foreach (var row in file.Session.View(search.Text, element.Text, start, end))
         {
             var cells = new List<object> { row.Id };
             cells.AddRange(Fields.Select(field => (object)DisplayValue(row, field)));
-            if (mirror)
-            {
-                cells.Add(ExternalId(row));
-                cells.Add(!local.ContainsKey(row.Id) ? "Удалено локально" :
-                    !file.SourceRows.ContainsKey(row.Id) ? "Локальная строка" :
-                    changed.Contains(row.Id) ? (viewingSource ? "Есть правки" : "Изменено") : "Источник");
-            }
             int index = grid.Rows.Add(cells.ToArray());
-            grid.Rows[index].Tag = row;
-            if (mirror && changed.Contains(row.Id))
-                grid.Rows[index].Cells["State"].Style.BackColor = Color.PaleGoldenrod;
-            if (viewingSource) continue;
-            Measurement baseline;
-            if (mirror)
-            {
-                if (!file.SourceRows.TryGetValue(row.Id, out baseline)) continue;
-            }
-            else
-            {
-                RowChange change;
-                if (!changes.TryGetValue(row.Id, out change)) continue;
-                baseline = change.Before;
-            }
+            RowChange change;
+            if (!changes.TryGetValue(row.Id, out change)) continue;
+            var baseline = change.Before;
             foreach (string field in Fields)
             {
                 if (baseline != null && Equals(FieldValue(baseline, field), FieldValue(row, field))) continue;
                 var cell = grid.Rows[index].Cells[field];
                 cell.Style.BackColor = Color.PaleGoldenrod;
-                if (!mirror) cell.Style.SelectionBackColor = Color.FromArgb(132, 87, 12);
-                cell.ToolTipText = baseline == null ? "Новая учебная строка" :
-                    (mirror ? "В источнике: " : "При открытии: ") + DisplayValue(baseline, field);
+                cell.Style.SelectionBackColor = Color.FromArgb(132, 87, 12);
+                cell.ToolTipText = baseline == null ? "Новая учебная строка" : "При открытии: " + DisplayValue(baseline, field);
             }
         }
-        status.Text = mirror ? String.Format("{0} · Строк: {1} · Отличий: {2} · {3}", viewingSource ? "Источник" : "Мои правки",
-            grid.Rows.Count, changed.Count, IsDirty ? "Не сохранено" : "Сохранено") :
-            String.Format("Учебные данные · Показано {0} · Изменено с открытия {1} · {2}",
+        status.Text = String.Format("Учебные данные · Показано {0} · Изменено с открытия {1} · {2}",
             grid.Rows.Count, changes.Count, IsDirty ? "Есть несохранённые действия" : "Сохранено");
     }
 

@@ -130,8 +130,8 @@ internal sealed partial class DemoWindow
                 test.grid.SelectAll();
                 foreach (string value in new[] { "X\tY", "\"X\"", "X\r\nY" })
                 {
-                    test.grid.Rows[0].Cells["Name"].Value = value;
-                    test.grid.Rows[0].Cells["Origin"].Value = "";
+                    // Virtual cells read their values from the display model.
+                    test.grid.Records[0] = test.grid.Records[0].WithValue("Name", value).WithValue(MirrorSource.SourceKey, "");
                     var text = (string)test.grid.GetClipboardContent().GetData(DataFormats.UnicodeText);
                     var record = MirrorSource.Parse(text).Single();
                     Require(record.Name == value && ExternalId(record) == "", "quoted clipboard without ID");

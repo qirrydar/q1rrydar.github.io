@@ -186,19 +186,18 @@ internal sealed class ImportPreview : Form
     internal static string Compare(DemoTableFile destination, IList<Measurement> Records, string[] Supplied, bool hasId, ImportMatch match = null)
     {
         if (match == null) match = ImportMatch.Create(destination,Records);
-        var local = destination.Session.View().ToDictionary(row => row.Id);
         int added = 0, updated = 0, conflicts = 0, deleted = 0;
         var changed = new HashSet<string>();
         foreach (var row in Records)
         {
             var old = match.Previous(row);
-            Measurement current;
             if (old == null)
             {
                 added++;
                 continue;
             }
-            if (!local.TryGetValue(old.Id, out current)) deleted++;
+            var current = destination.Session.GetRow(old.Id);
+            if (current == null) deleted++;
             MirrorSource.CheckBlank(old, current, row, Supplied);
             bool differs = false;
             foreach (string field in MirrorSource.RowFields(row, Supplied))

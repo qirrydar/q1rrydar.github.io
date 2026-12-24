@@ -34,7 +34,7 @@ internal sealed partial class DemoWindow
             fields["Name"] = prompt.Value;
             file.Session.Add(new Measurement(id, fields), prompt.Reason);
             ResetFilters();
-            var row = grid.Rows.Cast<DataGridViewRow>().First(r => (int)r.Cells[0].Value == id);
+            var row = grid.Rows[grid.Records.FindIndex(r => r.Id == id)];
             grid.ClearSelection();
             grid.CurrentCell = row.Cells[FirstJournalColumn];
             row.Selected = true;
